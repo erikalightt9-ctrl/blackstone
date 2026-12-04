@@ -3,7 +3,7 @@ import { releaseSchema } from './schema.mjs';
 import { AppError, permit } from './errors.mjs';
 import { toCentavos, toPeso } from './money.mjs';
 import { transition } from './workflow.mjs';
-import { requestRow, getRequest, shapePayment } from './requests.mjs';
+import { requestRow, getRequest, shapePayment, isTransfer } from './requests.mjs';
 import { payableBalanceCents } from './payables.mjs';
 
 // Releasing a payment records the check or transfer details *and* the release in one step.
@@ -24,6 +24,12 @@ export function releasePayment(store, actor, requestId, input) {
     const row = paymentRequestRow(store, requestId);
     const status = transition('payment', 'release', row.status);
     const amountCents = toCentavos(value.amount);
+    // Money sent to a bank account goes only to the account the request names, once a releaser
+    // has checked it. (A request filed before payment methods were recorded has none to check.)
+    if (row.payment_method && isTransfer(value.method)) {
+      if (!isTransfer(row.payment_method)) throw new AppError(`This request is to be paid by ${row.payment_method} and names no bank account, so it cannot be released as a transfer.`, 409);
+      if (!row.bank_verified_at) throw new AppError('Verify the payee\'s bank details before releasing a transfer. Use "Verify bank details" on the request.', 409);
+    }
     if (amountCents > row.total_cents) throw new AppError(`The payment of ${value.amount.toFixed(2)} exceeds the approved total of ${toPeso(row.total_cents).toFixed(2)}. Cancel the request and file a corrected one.`);
     if (row.payable_id) {
       const { number, balanceCents } = payableBalanceCents(store, row.payable_id);

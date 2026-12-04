@@ -1,6 +1,7 @@
 import { Store } from '../src/store.mjs';
-import { createRequest } from '../src/requests.mjs';
+import { createRequest, getRequest as getRequestFor } from '../src/requests.mjs';
 import { createBank, createBankAccount } from '../src/accounts.mjs';
+import { uploadDocument } from '../src/documents.mjs';
 
 export const actors = {
   admin: { id: 'u-admin', username: 'admin', fullName: 'System Administrator', email: 'admin@example.test', role: 'admin' },
@@ -22,20 +23,31 @@ export function newStore() {
 
 export const categoryId = (store, code) => store.get('SELECT id FROM categories WHERE code = ?', code).id;
 
-export function draftPayment(store, overrides = {}, actor = actors.maker) {
-  return createRequest(store, actor, {
+// A payment request is submitted only with a supporting document, so a draft comes with one
+// attached unless a test asks for it bare.
+export function attachDocument(store, requestId, actor = actors.maker) {
+  return uploadDocument(store, actor, requestId, { name: 'invoice.pdf', mime: 'application/pdf', content: Buffer.from('%PDF-1.4 invoice').toString('base64') });
+}
+
+export function draftPayment(store, overrides = {}, actor = actors.maker, { attach = true } = {}) {
+  const request = createRequest(store, actor, {
     kind: 'payment',
     dateRequested: '2026-09-21',
     requestedBy: 'Ana Maker',
     payee: 'Metro Office Depot',
     purpose: 'Monthly office supplies',
     finalApprover: 'Vicente Cheng',
+    paymentMethod: 'Check',
+    dueDate: '2026-09-30',
+    paymentDate: '2026-09-28',
     lines: [
       { particulars: 'Office Supplies', quantity: 5, unitAmount: 100, categoryId: categoryId(store, 'OFFICE-SUPPLIES') },
       { particulars: 'Delivery Fee', quantity: 1, unitAmount: 350, categoryId: categoryId(store, 'FREIGHT') },
     ],
     ...overrides,
   });
+  if (attach) attachDocument(store, request.id, actor);
+  return attach ? getRequestFor(store, actor, request.id) : request;
 }
 
 export function draftPettyCash(store, overrides = {}, actor = actors.maker) {

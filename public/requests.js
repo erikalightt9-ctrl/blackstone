@@ -3,8 +3,15 @@
 export function createRequestsView(ctx) {
   const { api, esc, money, amountField, readAmount, today, stamp, badge, toast, fail, openDialog, closeDialog, refresh, categoriesFor } = ctx;
   const KIND = { payment: { title: 'Payment Requests', eyebrow: 'Disbursement by check or transfer' }, petty_cash: { title: 'Petty Cash Requests', eyebrow: 'Cash released from the petty cash fund' } };
-  const ACTION_LABELS = { submit: 'Submit for approval', approve: 'Record approval', reject: 'Reject', cancel: 'Cancel request', release: 'Release payment', disburse: 'Disburse cash', return: 'Record return to fund' };
-  const PRIMARY = new Set(['submit', 'approve', 'release', 'disburse']);
+  const ACTION_LABELS = { submit: 'Submit for approval', approve: 'Record approval', reject: 'Reject', cancel: 'Cancel request', release: 'Release payment', disburse: 'Disburse cash', return: 'Record return to fund', 'verify-bank': 'Verify bank details' };
+  const PRIMARY = new Set(['submit', 'approve', 'release', 'disburse', 'verify-bank']);
+  // Methods that send money to a bank account: the account is named and then verified.
+  const TRANSFER_METHODS = ['Bank Transfer', 'Online Payment'];
+  // Pesos keep the peso sign; any other currency is shown with its code, so a dollar amount is
+  // never mistaken for pesos.
+  const amount = (value, currency = 'PHP') => (currency === 'PHP' ? money(value)
+    : `${currency} ${new Intl.NumberFormat('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value) || 0)}`);
+  const otherCurrencies = foreign => (foreign?.length ? ` + ${foreign.map(item => amount(item.amount, item.currency)).join(' + ')}` : '');
   // Releasing money is the step that cannot be taken back, so it carries the scarlet accent.
   const MONEY_OUT = new Set(['release', 'disburse']);
 
@@ -12,7 +19,7 @@ export function createRequestsView(ctx) {
 
   const auth = () => ctx.auth;
   const boot = () => ctx.boot;
-  const canCreate = () => ['admin', 'maker'].includes(auth().user.role);
+  const canCreate = () => ['admin', 'maker', 'requester'].includes(auth().user.role);
 
   async function load() {
     const params = new URLSearchParams({ kind, limit: '200' });
@@ -30,7 +37,7 @@ export function createRequestsView(ctx) {
     try { data = await load(); } catch (error) { fail(error); host.innerHTML = '<div class="empty">Could not load requests.</div>'; return; }
     const card = boot().dashboard[kind === 'payment' ? 'payment' : 'pettyCash'];
     host.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(KIND[kind].eyebrow)}</div><h1>${esc(KIND[kind].title)}</h1>
-        <p class="muted">${data.total} shown &middot; ${money(data.amount)} total${kind === 'petty_cash' ? ` &middot; fund on hand ${money(boot().dashboard.pettyCash.balance)}` : ''}</p></div>
+        <p class="muted">${data.total} shown &middot; ${money(data.amount)}${otherCurrencies(data.foreign)} total${kind === 'petty_cash' ? ` &middot; fund on hand ${money(boot().dashboard.pettyCash.balance)}` : ''}</p></div>
       <div class="actions">${canCreate() ? `<button class="primary" id="new">New ${kind === 'payment' ? 'payment request' : 'petty cash request'}</button>` : ''}</div></div>
       ${statusTiles(card)}
       <section class="panel">
@@ -84,7 +91,7 @@ export function createRequestsView(ctx) {
       <td>${esc((row.purpose || '').slice(0, 70))}${row.comments ? `<small class="has-comments">${row.comments} comment${row.comments === 1 ? '' : 's'} for your attention</small>` : ''}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
       ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}</td>` : ''}
       <td>${badge(row.status, row.statusLabel)}</td>
-      <td class="right">${money(row.total)}</td></tr>`).join('')}
+      <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
   </tbody></table>`;
 
   // ------------------------------------------------------------- create / edit
@@ -94,7 +101,7 @@ export function createRequestsView(ctx) {
       <td><select data-line="${index}" data-field="categoryId">${categoriesFor(line.categoryId)}</select></td>
       <td class="col-qty"><input data-line="${index}" data-field="quantity" type="number" step="0.001" min="0" value="${esc(line.quantity)}"></td>
       <td class="col-unit"><input data-line="${index}" data-field="unitAmount" type="number" step="0.01" min="0" value="${esc(line.unitAmount)}"></td>
-      <td class="amount right">${money((Number(line.quantity) || 0) * (Number(line.unitAmount) || 0))}</td>
+      <td class="amount right">${amount((Number(line.quantity) || 0) * (Number(line.unitAmount) || 0), formCurrency())}</td>
       <td><button class="small ghost danger" data-remove="${index}" title="Remove line">&#10005;</button></td></tr>`).join('');
   }
   function paintLines() {
@@ -102,7 +109,7 @@ export function createRequestsView(ctx) {
     if (!body) return;
     body.innerHTML = lineRows();
     const total = lines.reduce((sum, line) => sum + Math.round((Number(line.quantity) || 0) * (Number(line.unitAmount) || 0) * 100) / 100, 0);
-    document.querySelector('#total').textContent = money(total);
+    document.querySelector('#total').textContent = amount(total, formCurrency());
     body.querySelectorAll('[data-line]').forEach(input => {
       input.addEventListener('input', () => {
         lines[Number(input.dataset.line)][input.dataset.field] = input.dataset.field === 'particulars' || input.dataset.field === 'categoryId' ? input.value : Number(input.value);
@@ -113,46 +120,100 @@ export function createRequestsView(ctx) {
     body.querySelectorAll('[data-remove]').forEach(button => button.addEventListener('click', () => { lines.splice(Number(button.dataset.remove), 1); paintLines(); }));
   }
 
+  const formCurrency = () => document.querySelector('#currency')?.value || 'PHP';
+  const PAYMENT_REQUIRED = ['payee', 'purpose', 'paymentMethod', 'dueDate', 'paymentDate', 'payeeBank', 'payeeAccountName', 'payeeAccountNumber'];
+
+  // A Payment Request's own details: currency, dates, how it is paid and to which account.
+  // Petty cash is paid in pesos from the fund and has none of these.
+  function paymentFields(request) {
+    const currencies = boot().requestCurrencies || [{ code: 'PHP', name: 'Philippine Peso' }];
+    const chosen = request?.currency || 'PHP';
+    const method = request?.paymentMethod || '';
+    const hidden = TRANSFER_METHODS.includes(method) ? '' : ' hidden';
+    return `<h3 class="gap-lg">Payment details</h3>
+      <div class="form-grid">
+        <label class="field">Currency<select id="currency">${currencies.map(c => `<option value="${esc(c.code)}"${c.code === chosen ? ' selected' : ''}>${esc(c.code)} &middot; ${esc(c.name)}</option>`).join('')}</select></label>
+        <label class="field">Payment method<select id="paymentMethod"><option value="">Choose a method</option>
+          ${boot().paymentMethods.map(m => `<option${m === method ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></label>
+        <label class="field">Due date<input type="date" id="dueDate" value="${esc(request?.dueDate || '')}"></label>
+        <label class="field">Requested payment date<input type="date" id="paymentDate" value="${esc(request?.paymentDate || '')}"></label>
+        <label class="field bank-field${hidden}">Payee's bank<input id="payeeBank" value="${esc(request?.payeeBank || '')}" placeholder="e.g. BDO Unibank"></label>
+        <label class="field bank-field${hidden}">Account name<input id="payeeAccountName" value="${esc(request?.payeeAccountName || '')}"></label>
+        <label class="field bank-field${hidden}">Account number<input id="payeeAccountNumber" value="${esc(request?.payeeAccountNumber || '')}"></label>
+        <p class="field full muted small-text bank-field${hidden}">The releaser checks these bank details and marks them verified before the money is sent.</p>
+      </div>`;
+  }
+
   function form(request) {
     const config = boot().config;
+    const payment = kind === 'payment';
     lines = request ? request.lines.map(line => ({ particulars: line.particulars, categoryId: line.categoryId, quantity: line.quantity, unitAmount: line.unitAmount }))
       : [{ particulars: '', categoryId: boot().categories.find(c => c.active)?.id || '', quantity: 1, unitAmount: 0 }];
     openDialog(request ? `Edit draft ${request.number}` : `New ${KIND[kind].title.replace(/s$/, '')}`, `
+      ${payment ? `<p class="muted small-text">The reference number is given automatically, in sequence, when the draft is saved${request ? `: <span class="ref">${esc(request.number)}</span>` : ''}. A draft may be saved incomplete; every field marked <span class="req">*</span> and at least one supporting document are needed to submit it.</p>` : ''}
       <div class="form-grid">
         <label class="field">Date requested<input type="date" id="dateRequested" value="${esc(request?.dateRequested || today())}"></label>
         <label class="field">Requested by<input id="requestedBy" value="${esc(request?.requestedBy || auth().user.fullName)}"></label>
-        <label class="field">Payee <small>Leave blank if the same as the requester.</small><input id="payee" value="${esc(request?.payee || '')}"></label>
-        <label class="field">Approved by (signs the form)<select id="finalApprover">
+        <label class="field">${payment ? 'Payee / vendor name' : 'Payee <small>Leave blank if the same as the requester.</small>'}<input id="payee" value="${esc(request?.payee || '')}"></label>
+        <label class="field">Approver's name (signs the form)<select id="finalApprover">
           ${config.finalApprovers.map(name => `<option${name === (request?.finalApprover || config.defaultFinalApprover) ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
           <small>Signs the Approved By line of the printed form.</small></label>
-        <label class="field full">Purpose / remarks<textarea id="purpose">${esc(request?.purpose || '')}</textarea></label>
-        ${request?.payableNumber ? `<p class="field full muted small-text">Pays bill ${esc(request.payableNumber)} on the payables register. The total cannot exceed what is left on that bill.</p>` : ''}
+        <label class="field full">${payment ? 'Payment purpose' : 'Purpose / remarks'}<textarea id="purpose">${esc(request?.purpose || '')}</textarea></label>
+        ${request?.payableNumber ? `<p class="field full muted small-text">Pays bill ${esc(request.payableNumber)} on the payables register, in pesos. The total cannot exceed what is left on that bill.</p>` : ''}
       </div>
+      ${payment ? paymentFields(request) : ''}
       <h3 class="gap-lg">Expense details</h3>
       <table class="line-table"><thead><tr><th>Particulars</th><th>Accounting category</th><th>Qty.</th><th>Unit amount</th><th class="right">Amount</th><th></th></tr></thead>
         <tbody id="lines"></tbody></table>
       <button class="small" id="add-line" class="gap-sm">Add expense line</button>
-      <div class="total-strip"><span>Total amount</span><strong id="total">${money(0)}</strong></div>`,
-    `<button id="cancel">Cancel</button><button class="primary" id="save">${request ? 'Save draft' : 'Create draft'}</button>`);
+      <div class="total-strip"><span>Total amount</span><strong id="total">${money(0)}</strong></div>
+      <div class="form-grid gap-lg">
+        ${payment ? `<label class="field full">Remarks <small>Optional.</small><textarea id="remarks">${esc(request?.remarks || '')}</textarea></label>` : ''}
+        <label class="field full">Supporting documents <small>${payment ? 'At least one is needed to submit. ' : ''}PDF or image, up to 7 MB each.${request?.documents?.length ? ` ${request.documents.length} already attached.` : ''}</small>
+          <input type="file" id="form-files" multiple accept=".pdf,image/*"></label>
+      </div>`,
+    `<button id="cancel">Cancel</button><button class="primary" id="save">${request ? 'Save draft' : 'Create draft'}</button>`,
+    { required: payment ? PAYMENT_REQUIRED : [] });
     paintLines();
+    document.querySelector('#currency')?.addEventListener('change', paintLines);
+    document.querySelector('#paymentMethod')?.addEventListener('change', event => {
+      const transfer = TRANSFER_METHODS.includes(event.target.value);
+      document.querySelectorAll('.bank-field').forEach(field => field.classList.toggle('hidden', !transfer));
+    });
     document.querySelector('#add-line').addEventListener('click', () => { lines.push({ particulars: '', categoryId: boot().categories.find(c => c.active)?.id || '', quantity: 1, unitAmount: 0 }); paintLines(); });
     document.querySelector('#cancel').addEventListener('click', closeDialog);
     document.querySelector('#save').addEventListener('click', async () => {
-      const value = id => document.querySelector(`#${id}`).value.trim();
+      const value = id => document.querySelector(`#${id}`)?.value.trim() ?? '';
+      const files = [...(document.querySelector('#form-files')?.files || [])];
+      const tooBig = files.find(file => file.size > 7_000_000);
+      if (tooBig) { toast(`${tooBig.name} is over the 7 MB limit.`, true); return; }
       const body = {
         dateRequested: value('dateRequested'), requestedBy: value('requestedBy'), payee: value('payee'),
         purpose: value('purpose'), finalApprover: value('finalApprover'),
         // Editing a draft keeps the bill it was filed against; the link is made from the bill.
         payableId: request?.payableId || '',
+        ...(payment ? {
+          currency: value('currency') || 'PHP', paymentMethod: value('paymentMethod'), dueDate: value('dueDate'), paymentDate: value('paymentDate'),
+          payeeBank: value('payeeBank'), payeeAccountName: value('payeeAccountName'), payeeAccountNumber: value('payeeAccountNumber'), remarks: value('remarks'),
+        } : {}),
         lines: lines.filter(line => line.particulars.trim()).map(line => ({ particulars: line.particulars.trim(), categoryId: line.categoryId, quantity: Number(line.quantity), unitAmount: Number(line.unitAmount) })),
       };
+      let saved;
       try {
-        const saved = request ? await api(`/requests/${request.id}`, body) : await api('/requests', { ...body, kind });
-        closeDialog(); toast(`${saved.number} saved as a draft.`);
-        await refresh({ silent: true });
-        render(host, kind);
-        detail(saved.id);
-      } catch (error) { fail(error); }
+        saved = request ? await api(`/requests/${request.id}`, body) : await api('/requests', { ...body, kind });
+      } catch (error) { fail(error); return; }
+      // The draft exists now, so a failed attachment never loses it: it is reported, and the
+      // document can be attached again from the request.
+      const failed = [];
+      for (const file of files) {
+        try { await attach(saved.id, file); } catch { failed.push(file.name); }
+      }
+      closeDialog();
+      if (failed.length) toast(`${saved.number} saved, but ${failed.join(', ')} could not be attached. Attach it again from the request.`, true);
+      else toast(`${saved.number} saved as a draft${files.length ? ` with ${files.length} document${files.length === 1 ? '' : 's'}` : ''}.`);
+      await refresh({ silent: true });
+      render(host, kind);
+      detail(saved.id);
     });
   }
 
@@ -163,33 +224,47 @@ export function createRequestsView(ctx) {
     const accounting = boot().canPrintAccountingCopy;
     const actions = request.actions || [];
     const editable = request.canEdit === true;
+    const payment = request.kind === 'payment';
     openDialog(`${request.number} · ${request.kindLabel}`, `
       ${request.cancelled ? `<div class="notice stop"><span class="stamp">CANCELLED</span> &nbsp; ${esc(request.cancelReason)}<br><small>By ${esc(request.cancelledBy)} on ${esc(stamp(request.cancelledAt))} &mdash; previous status: ${esc(request.previousStatus || '')}</small></div>` : ''}
       ${request.status === 'rejected' ? `<div class="notice stop">Rejected by ${esc(request.approver?.name || '')}. ${esc(request.decisionRemarks)}</div>` : ''}
       <dl class="detail-grid">
         <div><dt>Status</dt><dd>${badge(request.status, request.statusLabel)}</dd></div>
         <div><dt>Date requested</dt><dd>${esc(request.dateRequested)}</dd></div>
-        <div><dt>Total amount</dt><dd>${money(request.total)}</dd></div>
+        <div><dt>Total amount</dt><dd>${amount(request.total, request.currency)}</dd></div>
         <div><dt>Requested by</dt><dd>${esc(request.requestedBy)}</dd></div>
-        <div><dt>Payee</dt><dd>${esc(request.payee || request.requestedBy)}</dd></div>
+        <div><dt>${payment ? 'Payee / vendor' : 'Payee'}</dt><dd>${esc(request.payee || request.requestedBy)}</dd></div>
         <div><dt>Prepared by (Maker)</dt><dd>${esc(request.maker.name)}</dd></div>
-        <div><dt>Approved by</dt><dd>${esc(request.finalApprover)}</dd></div>
+        <div><dt>Approver's name</dt><dd>${esc(request.finalApprover)}</dd></div>
         <div><dt>Approval recorded by</dt><dd>${esc(request.approver?.name || 'Pending')}</dd></div>
-        <div><dt>Purpose / remarks</dt><dd>${esc(request.purpose || '—')}</dd></div>
+        <div><dt>${payment ? 'Payment purpose' : 'Purpose / remarks'}</dt><dd>${esc(request.purpose || '—')}</dd></div>
         ${request.payableNumber ? `<div><dt>Pays bill</dt><dd>${esc(request.payableNumber)}</dd></div>` : ''}
       </dl>
+      ${payment ? `<h3 class="section-gap">Payment details</h3><dl class="detail-grid">
+        <div><dt>Currency</dt><dd>${esc(request.currency)}</dd></div>
+        <div><dt>Payment method</dt><dd>${esc(request.paymentMethod || '—')}</dd></div>
+        <div><dt>Due date</dt><dd>${esc(request.dueDate || '—')}</dd></div>
+        <div><dt>Requested payment date</dt><dd>${esc(request.paymentDate || '—')}</dd></div>
+        ${TRANSFER_METHODS.includes(request.paymentMethod) ? `
+        <div><dt>Payee's bank</dt><dd>${esc(request.payeeBank || '—')}</dd></div>
+        <div><dt>Account name</dt><dd>${esc(request.payeeAccountName || '—')}</dd></div>
+        <div><dt>Account number</dt><dd><span class="ref">${esc(request.payeeAccountNumber || '—')}</span></dd></div>
+        <div><dt>Bank details</dt><dd>${request.bankVerified ? `<span class="badge paid">Verified</span><small>${esc(request.bankVerified.by)} &middot; ${esc(stamp(request.bankVerified.at))}</small>`
+          : '<span class="badge submitted">Not yet verified</span><small>The releaser verifies them before release.</small>'}</dd></div>` : ''}
+        <div><dt>Remarks</dt><dd>${esc(request.remarks || '—')}</dd></div>
+      </dl>` : ''}
       <h3 class="section-gap">Expense details</h3>
       <table><thead><tr><th>Particulars</th><th>Accounting category</th><th class="right">Qty.</th><th class="right">Unit amount</th><th class="right">Amount</th></tr></thead>
         <tbody>${request.lines.map(line => `<tr><td>${esc(line.particulars)}</td><td>${esc(line.categoryName)}</td>
-          <td class="right">${esc(line.quantity)}</td><td class="right">${money(line.unitAmount)}</td><td class="right">${money(line.amount)}</td></tr>`).join('')}</tbody>
-        <tfoot><tr><td colspan="4">Total</td><td class="right">${money(request.total)}</td></tr></tfoot></table>
+          <td class="right">${esc(line.quantity)}</td><td class="right">${amount(line.unitAmount, request.currency)}</td><td class="right">${amount(line.amount, request.currency)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td colspan="4">Total</td><td class="right">${amount(request.total, request.currency)}</td></tr></tfoot></table>
 
       ${request.payment ? `<h3 class="section-gap">Check / payment details</h3><dl class="detail-grid">
         <div><dt>Method</dt><dd>${esc(request.payment.method)}</dd></div>
         <div><dt>Bank</dt><dd>${esc(request.payment.bank || '—')}</dd></div>
         <div><dt>Check number</dt><dd>${esc(request.payment.checkNumber || '—')}</dd></div>
         <div><dt>Check date</dt><dd>${esc(request.payment.checkDate || '—')}</dd></div>
-        <div><dt>Check amount</dt><dd>${money(request.payment.amount)}</dd></div>
+        <div><dt>Amount paid</dt><dd>${amount(request.payment.amount, request.currency)}</dd></div>
         <div><dt>Date prepared</dt><dd>${esc(request.payment.datePrepared)}</dd></div>
         <div><dt>Date released</dt><dd>${esc(request.payment.dateReleased || 'Not yet released')}</dd></div>
         <div><dt>Released by</dt><dd>${esc(request.payment.releasedBy || '—')}</dd></div>
@@ -234,7 +309,7 @@ export function createRequestsView(ctx) {
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => act(request, button.dataset.action)));
   }
 
-  const canComment = () => ['admin', 'approver', 'maker'].includes(auth().user.role);
+  const canComment = () => ['admin', 'approver', 'maker', 'requester'].includes(auth().user.role);
 
   async function comment(id) {
     const text = document.querySelector('#comment-text').value.trim();
@@ -248,14 +323,17 @@ export function createRequestsView(ctx) {
     } catch (error) { fail(error); }
   }
 
-  async function upload(id, file) {
-    if (!file) return;
-    if (file.size > 7_000_000) { toast('Attachments are limited to 7 MB.', true); return; }
+  async function attach(id, file) {
     const buffer = new Uint8Array(await file.arrayBuffer());
     let binary = '';
     for (const byte of buffer) binary += String.fromCharCode(byte);
+    return api(`/requests/${id}/documents`, { name: file.name, mime: file.type || 'application/pdf', content: btoa(binary) });
+  }
+  async function upload(id, file) {
+    if (!file) return;
+    if (file.size > 7_000_000) { toast('Attachments are limited to 7 MB.', true); return; }
     try {
-      await api(`/requests/${id}/documents`, { name: file.name, mime: file.type || 'application/pdf', content: btoa(binary) });
+      await attach(id, file);
       toast('Document attached.');
       detail(id);
     } catch (error) { fail(error); }
@@ -270,11 +348,16 @@ export function createRequestsView(ctx) {
     }),
     reject: () => ({ title: 'Reject request', note: 'Use this when the request will not be sent for signature, or comes back unsigned.', fields: [['remarks', 'Reason for rejection', 'textarea']] }),
     cancel: () => ({ title: 'Cancel request', fields: [['reason', 'Reason for cancellation', 'textarea']], note: 'The transaction is never deleted. It stays searchable and is marked CANCELLED. If petty cash was already released, record a separate return to restore the fund.' }),
+    'verify-bank': request => ({
+      title: 'Verify bank details',
+      note: `Confirm that you have checked this account belongs to ${request.payee || 'the payee'}: ${request.payeeBank}, account name ${request.payeeAccountName}, account number ${request.payeeAccountNumber}. Your name and the time are recorded. A transfer cannot be released until this is done.`,
+      fields: [],
+    }),
     release: request => ({
       title: 'Release payment',
-      note: 'This records the check or transfer details and the release together, as a payment record attached to the approved request. The approved request itself is not modified.',
-      fields: [['method', 'Payment method', 'select', boot().paymentMethods], ['bank', 'Bank', 'text'], ['checkNumber', 'Check number', 'text'],
-        ['checkDate', 'Check date', 'date'], ['amount', 'Amount', 'number', null, request.total],
+      note: `This records the check or transfer details and the release together, as a payment record attached to the approved request. The approved request itself is not modified.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
+      fields: [['method', 'Payment method', 'select', boot().paymentMethods, request.paymentMethod], ['bank', 'Bank', 'text', null, request.payeeBank], ['checkNumber', 'Check number', 'text'],
+        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, request.total],
         ['payee', 'Payee', 'text', null, request.payee || request.requestedBy],
         ['datePrepared', 'Date prepared', 'date', null, today()], ['dateReleased', 'Date released', 'date', null, today()],
         ['receivedBy', 'Received by', 'text'], ['remarks', 'Remarks', 'textarea']],
@@ -289,7 +372,7 @@ export function createRequestsView(ctx) {
     const spec = build(request);
     const field = ([id, label, type, options, value]) => {
       if (type === 'textarea') return `<label class="field full">${esc(label)}<textarea id="${id}"></textarea></label>`;
-      if (type === 'select') return `<label class="field">${esc(label)}<select id="${id}">${options.map(option => `<option>${esc(option)}</option>`).join('')}</select></label>`;
+      if (type === 'select') return `<label class="field">${esc(label)}<select id="${id}">${options.map(option => `<option${option === value ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
       if (type === 'number') return `<label class="field">${esc(label)}${amountField(id, value)}</label>`;
       return `<label class="field">${esc(label)}<input id="${id}" type="${type}" value="${esc(value ?? '')}"></label>`;
     };

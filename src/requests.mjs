@@ -8,6 +8,9 @@ import { transition, availableActions, isEditable, STATUS_LABELS, KIND_LABELS } 
 import { checkPayableLink } from './payables.mjs';
 
 export const MAKER_ROLES = ['admin', 'maker', 'requester'];
+// Methods that send money to a bank account, so the account must be named and then verified.
+export const TRANSFER_METHODS = ['Bank Transfer', 'Online Payment'];
+export const isTransfer = method => TRANSFER_METHODS.includes(method);
 const NUMBER_FORMAT = { payment: 'paymentNumberFormat', petty_cash: 'pettyCashNumberFormat' };
 
 // Makers see the requests they prepared. Approvers, viewers and administrators
@@ -35,6 +38,10 @@ export function shapeRequest(store, row, actor = null) {
     status: row.status, statusLabel: STATUS_LABELS[row.status],
     dateRequested: row.date_requested, requestedBy: row.requested_by, payee: row.payee, purpose: row.purpose,
     finalApprover: row.final_approver, total: toPeso(row.total_cents),
+    currency: row.currency || 'PHP', dueDate: row.due_date || '', paymentDate: row.payment_date || '', remarks: row.remarks || '',
+    paymentMethod: row.payment_method || '', payeeBank: row.payee_bank || '', payeeAccountName: row.payee_account_name || '',
+    payeeAccountNumber: row.payee_account_number || '',
+    bankVerified: row.bank_verified_at ? { by: row.bank_verified_by, at: row.bank_verified_at } : null,
     payableId: row.payable_id || '',
     payableNumber: row.payable_id ? (store.get('SELECT number FROM payables WHERE id = ?', row.payable_id)?.number ?? '') : '',
     maker: { id: row.maker_id, name: row.maker_name },
@@ -58,7 +65,8 @@ export function shapeRequest(store, row, actor = null) {
     // the maker of a request is never offered the decision on it.
     const own = row.maker_id === actor.id;
     request.actions = availableActions(row.kind, row.status, actor.role)
-      .filter(action => (action === 'submit' ? own : !(own && ['approve', 'reject'].includes(action))));
+      .filter(action => (action === 'submit' ? own : !(own && ['approve', 'reject', 'verify-bank'].includes(action))))
+      .filter(action => action !== 'verify-bank' || (isTransfer(row.payment_method) && !row.bank_verified_at));
     request.canEdit = row.status === 'draft' && own;
   }
   return request;
@@ -69,6 +77,10 @@ export const shapePayment = row => ({
   dateReleased: row.date_released, releasedBy: row.released_by, receivedBy: row.received_by,
   remarks: row.remarks, recordedBy: row.recorded_by, recordedAt: row.recorded_at,
 });
+
+// The currencies a Payment Request may be filed in. Only codes and names: nothing about the
+// company's bank accounts, so every user who files requests may have the list.
+export const requestCurrencies = store => store.all('SELECT code, name, symbol, decimals FROM currencies WHERE active = 1 ORDER BY code = \'PHP\' DESC, code');
 
 export function requestRow(store, id) { return found(store.get('SELECT * FROM requests WHERE id = ?', id), 'Request'); }
 export function getRequest(store, actor, id) { return shapeRequest(store, assertVisible(actor, requestRow(store, id)), actor); }
@@ -96,11 +108,29 @@ function assertFinalApprover(store, name) {
   return name;
 }
 
+// Petty cash is paid from the peso fund, so it carries none of a Payment Request's payment details.
+function paymentDetails(store, kind, value) {
+  if (kind !== 'payment') return { currency: 'PHP', dueDate: '', paymentDate: '', remarks: value.remarks, paymentMethod: '', payeeBank: '', payeeAccountName: '', payeeAccountNumber: '' };
+  const currency = store.get('SELECT code, active FROM currencies WHERE code = ?', value.currency);
+  if (!currency) throw new AppError(`${value.currency} is not on the currency list. Ask an administrator to add it under Currencies.`);
+  if (!currency.active) throw new AppError(`${value.currency} is not in use. Choose another currency or ask an administrator to reactivate it.`);
+  if (value.payableId && value.currency !== 'PHP') throw new AppError('A request that pays a bill on the payables register is in pesos, like the bill.');
+  const transfer = isTransfer(value.paymentMethod);
+  return {
+    currency: value.currency, dueDate: value.dueDate, paymentDate: value.paymentDate, remarks: value.remarks, paymentMethod: value.paymentMethod,
+    // Bank details belong only to a transfer; a check or cash payment does not keep stale ones.
+    payeeBank: transfer ? value.payeeBank : '', payeeAccountName: transfer ? value.payeeAccountName : '', payeeAccountNumber: transfer ? value.payeeAccountNumber : '',
+  };
+}
+const DETAIL_COLUMNS = 'currency = ?, due_date = ?, payment_date = ?, remarks = ?, payment_method = ?, payee_bank = ?, payee_account_name = ?, payee_account_number = ?';
+const detailValues = d => [d.currency, d.dueDate, d.paymentDate, d.remarks, d.paymentMethod, d.payeeBank, d.payeeAccountName, d.payeeAccountNumber];
+
 export function createRequest(store, actor, input) {
   permit(actor, MAKER_ROLES);
   const value = createRequestSchema.parse(input);
   return store.transaction(() => {
     assertFinalApprover(store, value.finalApprover);
+    const details = paymentDetails(store, value.kind, value);
     const priced = priceLines(store, value.lines);
     checkPayableLink(store, actor, { kind: value.kind, payableId: value.payableId, totalCents: sumCentavos(priced.map(line => line.amountCents)) });
     const now = new Date().toISOString();
@@ -108,6 +138,7 @@ export function createRequest(store, actor, input) {
     const id = randomUUID();
     store.run(`INSERT INTO requests(id, kind, number, status, date_requested, requested_by, payee, purpose, final_approver, total_cents, maker_id, maker_name, created_at, updated_at, payable_id)
       VALUES(?,?,?,'draft',?,?,?,?,?,0,?,?,?,?,?)`, id, value.kind, number, value.dateRequested, value.requestedBy, value.payee, value.purpose, value.finalApprover, actor.id, actor.fullName, now, now, value.payableId || null);
+    store.run(`UPDATE requests SET ${DETAIL_COLUMNS} WHERE id = ?`, ...detailValues(details), id);
     writeLines(store, id, priced);
     store.log(actor, 'create', 'request', id, { status: 'draft', detail: `${KIND_LABELS[value.kind]} ${number} created` });
     return getRequest(store, actor, id);
@@ -129,10 +160,12 @@ export function updateRequest(store, actor, id, input) {
     // sends it blank, keeps it; an edit cannot move the request to another bill.
     const payableId = row.payable_id || null;
     if (value.payableId && value.payableId !== payableId) throw new AppError('A request cannot be moved to a different bill. Cancel it and file a new one from the bill.', 409);
+    const details = paymentDetails(store, row.kind, { ...value, payableId });
     checkPayableLink(store, actor, { kind: row.kind, payableId, totalCents: sumCentavos(priced.map(line => line.amountCents)), requestId: id });
     const before = shapeRequest(store, row);
     store.run('UPDATE requests SET date_requested = ?, requested_by = ?, payee = ?, purpose = ?, final_approver = ?, payable_id = ?, updated_at = ? WHERE id = ?',
       value.dateRequested, value.requestedBy, value.payee, value.purpose, value.finalApprover, payableId, new Date().toISOString(), id);
+    store.run(`UPDATE requests SET ${DETAIL_COLUMNS} WHERE id = ?`, ...detailValues(details), id);
     writeLines(store, id, priced);
     const after = shapeRequest(store, requestRow(store, id));
     store.log(actor, 'update', 'request', id, { status: 'draft', detail: 'Draft request edited', before, after });
@@ -147,9 +180,45 @@ export function submitRequest(store, actor, id) {
     if (row.maker_id !== actor.id) throw new AppError('Only the maker who prepared this request may submit it.', 403);
     const status = transition(row.kind, 'submit', row.status);
     if (!store.get('SELECT COUNT(*) AS n FROM request_lines WHERE request_id = ?', id).n) throw new AppError('Add at least one expense line before submitting.');
+    if (row.kind === 'payment') assertReadyToSubmit(store, row);
     const at = new Date().toISOString();
     store.run('UPDATE requests SET status = ?, submitted_at = ?, updated_at = ? WHERE id = ?', status, at, at, id);
     store.log(actor, 'submit', 'request', id, { status, detail: `${KIND_LABELS[row.kind]} ${row.number} submitted for approval` });
+    return getRequest(store, actor, id);
+  });
+}
+
+// What a Payment Request must carry before it goes for approval. A draft may be saved without
+// any of it; the first missing item is named, so the maker knows what to fill in.
+function assertReadyToSubmit(store, row) {
+  const transfer = isTransfer(row.payment_method);
+  const missing = [
+    [!row.payee, 'the payee or vendor name'],
+    [!row.purpose, 'the payment purpose'],
+    [!row.payment_method, 'the payment method'],
+    [!row.due_date, 'the due date'],
+    [!row.payment_date, 'the requested payment date'],
+    [transfer && !row.payee_bank, "the payee's bank"],
+    [transfer && !row.payee_account_name, 'the bank account name'],
+    [transfer && !row.payee_account_number, 'the bank account number'],
+  ].find(([absent]) => absent);
+  if (missing) throw new AppError(`Add ${missing[1]} before submitting.`);
+  if (!store.get('SELECT COUNT(*) AS n FROM documents WHERE request_id = ?', row.id).n) throw new AppError('Attach at least one supporting document before submitting.');
+}
+
+// The releaser confirms the payee's bank account before a transfer is released. Recorded with
+// their name and the time; the maker of the request can never verify their own details.
+export function verifyBankDetails(store, actor, id) {
+  permit(actor, ['admin', 'approver']);
+  return store.transaction(() => {
+    const row = requestRow(store, id);
+    transition(row.kind, 'verify-bank', row.status);
+    if (row.maker_id === actor.id) throw new AppError('The maker of a request cannot verify its bank details. Another releaser must check them.', 403);
+    if (!isTransfer(row.payment_method)) throw new AppError('Bank details are verified only for a bank transfer or online payment.', 409);
+    if (row.bank_verified_at) throw new AppError(`These bank details were already verified by ${row.bank_verified_by}.`, 409);
+    const at = new Date().toISOString();
+    store.run('UPDATE requests SET bank_verified_by = ?, bank_verified_at = ?, updated_at = ? WHERE id = ?', actor.fullName, at, at, id);
+    store.log(actor, 'verify-bank', 'request', id, { status: row.status, detail: `Bank details verified: ${row.payee_bank}, ${row.payee_account_name}, account ${row.payee_account_number}` });
     return getRequest(store, actor, id);
   });
 }

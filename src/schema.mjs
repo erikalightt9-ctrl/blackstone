@@ -15,6 +15,7 @@ export const uuid = z.string().uuid();
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
   .refine(v => { const date = new Date(`${v}T00:00:00Z`); return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === v; }, 'That calendar date does not exist');
 const optionalDate = z.union([isoDate, z.literal('')]).default('');
+const currencyCode = z.string().trim().toUpperCase().regex(/^[A-Z]{2,6}$/, 'Use a short currency code such as PHP, USD or AED');
 
 const decimals = (value, places) => Math.abs(value * 10 ** places - Math.round(value * 10 ** places)) < 1e-6;
 export const peso = z.number().finite().nonnegative().max(1e11)
@@ -37,6 +38,15 @@ export const requestSchema = z.object({
   finalApprover: text(120),
   // The bill on the payables register this request pays, if any.
   payableId: z.union([uuid, z.literal('')]).default(''),
+  // Payment Request details. Petty cash is always in pesos and ignores the rest.
+  currency: currencyCode.default('PHP'),
+  dueDate: optionalDate,
+  paymentDate: optionalDate,
+  remarks: optionalText(2000),
+  paymentMethod: z.union([z.enum(PAYMENT_METHODS), z.literal('')]).default(''),
+  payeeBank: optionalText(160),
+  payeeAccountName: optionalText(160),
+  payeeAccountNumber: optionalText(60),
   lines: z.array(lineSchema).max(100).default([]),
 }).strict();
 
@@ -213,6 +223,7 @@ export const searchSchema = z.object({
   minAmount: peso.optional(),
   maxAmount: peso.optional(),
   text: z.string().trim().max(160).optional(),
+  currency: currencyCode.optional(),
   // How a report buckets dates: one row per day, ISO week, month or year.
   period: z.enum(['day', 'week', 'month', 'year']).optional(),
   limit: z.number().int().min(1).max(500).default(100),

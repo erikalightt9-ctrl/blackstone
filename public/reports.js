@@ -2,7 +2,7 @@
 // same shape downloads as CSV, so adding a report needs no change here.
 export function createReportsView(ctx) {
   const { api, esc, money, fail } = ctx;
-  let host = null, current = 'payment-register', filters = { from: '', to: '', kind: '', status: '', categoryId: '', requester: '', period: 'month' };
+  let host = null, current = 'payment-register', filters = { from: '', to: '', kind: '', status: '', categoryId: '', requester: '', period: 'month', currency: 'PHP' };
   const TOTAL_LABELS = { count: 'Rows', asOf: 'As of', beginning: 'Beginning balance', replenishments: 'Replenishments', expenses: 'Expenses', otherIn: 'Returns and adjustments in', otherOut: 'Adjustments out', ending: 'Ending balance', in: 'Total in', out: 'Total out' };
   const PERIODS = [['day', 'Daily'], ['week', 'Weekly'], ['month', 'Monthly'], ['year', 'Annual']];
 
@@ -21,6 +21,7 @@ export function createReportsView(ctx) {
           <label data-requests-only>Status<select id="f-status"><option value="">All statuses</option>
             ${boot().statuses.map(status => `<option value="${status.id}"${filters.status === status.id ? ' selected' : ''}>${esc(status.label)}</option>`).join('')}</select></label>
           <label data-requests-only>Requester<input id="f-requester" value="${esc(filters.requester)}"></label>
+          <label data-requests-only>Currency<select id="f-currency">${(boot().requestCurrencies || [{ code: 'PHP' }]).map(c => `<option value="${esc(c.code)}"${filters.currency === c.code ? ' selected' : ''}>${esc(c.code)}</option>`).join('')}</select></label>
           <label class="${current === 'by-period' ? '' : 'hidden'}" id="period-field">Period<select id="f-period">
             ${PERIODS.map(([id, label]) => `<option value="${id}"${filters.period === id ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
           <label>From<input type="date" id="f-from" value="${esc(filters.from)}"></label>
@@ -51,7 +52,7 @@ export function createReportsView(ctx) {
   function params() {
     for (const key of Object.keys(filters)) filters[key] = host.querySelector(`#f-${key}`)?.value || '';
     const search = new URLSearchParams();
-    const skip = new Set([...(current === 'by-period' ? [] : ['period']), ...(isPayables() ? ['kind', 'status', 'requester'] : [])]);
+    const skip = new Set([...(current === 'by-period' ? [] : ['period']), ...(isPayables() ? ['kind', 'status', 'requester', 'currency'] : [])]);
     for (const [key, value] of Object.entries(filters)) if (value && !skip.has(key)) search.set(key, value);
     return search;
   }
@@ -61,10 +62,13 @@ export function createReportsView(ctx) {
     result.innerHTML = '<div class="loading">Running the report&hellip;</div>';
     let report;
     try { report = await api(`/reports/${current}?${params()}`); } catch (error) { fail(error); result.innerHTML = '<div class="empty">The report could not be run.</div>'; return; }
-    const cell = (row, column) => (column.money ? money(row[column.key]) : esc(row[column.key] ?? ''));
+    // A request report covers one currency; anything but pesos is shown with its code.
+    const inCurrency = value => (!report.currency || report.currency === 'PHP' ? money(value)
+      : `${report.currency} ${new Intl.NumberFormat('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value) || 0)}`);
+    const cell = (row, column) => (column.money ? inCurrency(row[column.key]) : esc(row[column.key] ?? ''));
     result.innerHTML = `<div class="panel-head"><div><h2>${esc(report.title)}</h2>
         <p>${report.rows.length} row${report.rows.length === 1 ? '' : 's'} &middot; generated ${esc(new Date(report.generatedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))}</p></div>
-        <div>${Object.entries(report.totals).map(([key, value]) => `<span class="badge">${esc(TOTAL_LABELS[key] || report.columns.find(column => column.key === key)?.label || key)}: ${typeof value === 'number' && key !== 'count' ? money(value) : esc(value)}</span>`).join(' ')}</div></div>
+        <div>${Object.entries(report.totals).map(([key, value]) => `<span class="badge">${esc(TOTAL_LABELS[key] || report.columns.find(column => column.key === key)?.label || key)}: ${typeof value === 'number' && key !== 'count' ? inCurrency(value) : esc(value)}</span>`).join(' ')}</div></div>
       <div class="scroll">${report.rows.length ? `<table><thead><tr>${report.columns.map(column => `<th class="${column.money ? 'right' : ''}">${esc(column.label)}</th>`).join('')}</tr></thead>
         <tbody>${report.rows.map(row => `<tr>${report.columns.map(column => `<td class="${column.money ? 'right' : ''}">${cell(row, column)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
       : '<div class="empty"><strong>Nothing to report</strong>No transactions match the filters you selected.</div>'}</div>`;

@@ -163,6 +163,15 @@ export class Store {
     const requestColumns = new Set(this.db.prepare('PRAGMA table_info(requests)').all().map(column => column.name));
     if (!requestColumns.has('payable_id')) this.db.exec('ALTER TABLE requests ADD COLUMN payable_id TEXT REFERENCES payables(id)');
     this.db.exec('CREATE INDEX IF NOT EXISTS request_payable ON requests(payable_id) WHERE payable_id IS NOT NULL');
+    // The payment details a request carries: its currency, the dates it is due and wanted, how
+    // it is to be paid and to which bank account, and the releaser's check of that account.
+    const paymentColumns = [
+      ['currency', "TEXT NOT NULL DEFAULT 'PHP'"], ['due_date', "TEXT NOT NULL DEFAULT ''"], ['payment_date', "TEXT NOT NULL DEFAULT ''"],
+      ['remarks', "TEXT NOT NULL DEFAULT ''"], ['payment_method', "TEXT NOT NULL DEFAULT ''"], ['payee_bank', "TEXT NOT NULL DEFAULT ''"],
+      ['payee_account_name', "TEXT NOT NULL DEFAULT ''"], ['payee_account_number', "TEXT NOT NULL DEFAULT ''"],
+      ['bank_verified_by', 'TEXT'], ['bank_verified_at', 'TEXT'],
+    ];
+    for (const [name, type] of paymentColumns) if (!requestColumns.has(name)) this.db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
 
     const insertConfig = this.db.prepare('INSERT OR IGNORE INTO config(key, value) VALUES(?, ?)');
     for (const [key, value] of Object.entries(DEFAULT_CONFIG)) insertConfig.run(key, JSON.stringify(value));

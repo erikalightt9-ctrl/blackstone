@@ -25,6 +25,8 @@ export const ACTIONS = {
     ...shared,
     // One step: the check or transfer details are recorded and the payment released together.
     release: { from: ['approved'], to: 'paid', roles: ['admin', 'approver'] },
+    // The releaser confirms the payee's bank account before a transfer goes out; the status is untouched.
+    'verify-bank': { from: ['submitted', 'approved'], to: null, roles: ['admin', 'approver'] },
   },
   petty_cash: {
     ...shared,
@@ -54,7 +56,7 @@ export function transition(kind, action, current) {
   }
   return rule.to ?? current;
 }
-const pastTense = action => ({ submit: 'submitted', approve: 'approved', reject: 'rejected', cancel: 'cancelled', release: 'released', disburse: 'disbursed', return: 'reversed' })[action] || action;
+const pastTense = action => ({ submit: 'submitted', approve: 'approved', reject: 'rejected', cancel: 'cancelled', release: 'released', disburse: 'disbursed', return: 'reversed', 'verify-bank': 'bank-verified' })[action] || action;
 
 // Actions a given role may attempt at all, used to shape the UI and to fail closed on the server.
 export const permitsRole = (kind, action, role) => actionFor(kind, action).roles.includes(role);

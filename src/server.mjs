@@ -12,7 +12,7 @@ import { loginSchema, passwordSchema, configSchema, cancelSchema, zodMessage } f
 import { DEFAULT_CONFIG, ROLES, ROLE_LABELS, PAYMENT_METHODS, ACCOUNTING_COPY_ROLES, BANK_TRANSACTION_TYPES, PETTY_CASH_FUND_ROLES, BANK_RECORD_ROLES, PAYABLE_READ_ROLES, PAYABLE_WRITE_ROLES, PAYABLE_VOID_ROLES } from './defaults.mjs';
 import { addUser, login, session, logout, changePassword, setDisabled, listUsers, checkLimit, updateUser, requestPasswordReset, sendPasswordReset, redeemPasswordReset, mailConfigured, SESSION_COOKIE } from './auth.mjs';
 import { listCategories, createCategory, updateCategory } from './categories.mjs';
-import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest, getRequest, addComment } from './requests.mjs';
+import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest, getRequest, addComment, verifyBankDetails, requestCurrencies } from './requests.mjs';
 import { releasePayment } from './payments.mjs';
 import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, periodSummary, createReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
 import { listRequests, dashboard } from './search.mjs';
@@ -69,7 +69,7 @@ function query(url) {
   return Object.fromEntries(Object.entries({
     kind: get('kind'), status: get('status'), number: get('number'), requester: get('requester'), payee: get('payee'),
     categoryId: get('categoryId'), approver: get('approver'), checkNumber: get('checkNumber'), paymentStatus: get('paymentStatus'),
-    from: get('from'), to: get('to'), text: get('text'), period: get('period'),
+    from: get('from'), to: get('to'), text: get('text'), period: get('period'), currency: get('currency'),
     minAmount: numeric(get('minAmount')), maxAmount: numeric(get('maxAmount')),
     limit: numeric(get('limit')), offset: numeric(get('offset')),
   }).filter(([, value]) => value !== undefined));
@@ -83,6 +83,7 @@ const REQUEST_ACTIONS = {
   release: (store, actor, id, body) => releasePayment(store, actor, id, body),
   disburse: (store, actor, id, body) => disburse(store, actor, id, body),
   return: (store, actor, id, body) => recordReturn(store, actor, id, body),
+  'verify-bank': (store, actor, id) => verifyBankDetails(store, actor, id),
 };
 
 // 127.0.0.1 and localhost are the same machine, and a browser will send whichever one the
@@ -225,6 +226,7 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
           user: actor, config: store.config(), categories: listCategories(store, { includeInactive: actor.role === 'admin' }),
           dashboard: dashboard(store, actor), reports: reportsFor(actor), statuses: STATUSES.map(id => ({ id, label: STATUS_LABELS[id] })),
           kinds: Object.entries(KIND_LABELS).map(([id, label]) => ({ id, label })), paymentMethods: PAYMENT_METHODS,
+          requestCurrencies: requestCurrencies(store),
           roles: ROLES.map(id => ({ id, label: ROLE_LABELS[id] })), canPrintAccountingCopy: ACCOUNTING_COPY_ROLES.includes(actor.role),
           bankTypes: BANK_TRANSACTION_TYPES,
           // The company's bank accounts are not sent to somebody who may not see them. A

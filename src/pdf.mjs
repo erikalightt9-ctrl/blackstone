@@ -108,12 +108,15 @@ function serialize(pages, logo) {
   return Buffer.concat(parts);
 }
 
-const peso = value => `PHP ${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// Every amount on the form carries its currency code, so a dollar request never reads as pesos.
+const inCurrency = (value, currency = 'PHP') => `${currency} ${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const qty = value => Number(value).toLocaleString('en-US', { maximumFractionDigits: 3 });
 
 export function requestPdf(request, config, { accounting = false, logo = null } = {}) {
   const pages = [];
   const right = A4.width - MARGIN;
+  const peso = value => inCurrency(value, request.currency || 'PHP');
+  const transfer = ['Bank Transfer', 'Online Payment'].includes(request.paymentMethod);
   const columns = accounting
     ? [{ key: 'particulars', label: 'Particulars', width: 178 }, { key: 'category', label: 'Accounting Category', width: 110 },
       { key: 'quantity', label: 'Qty.', width: 42, align: 'right' }, { key: 'unit', label: 'Unit Amount', width: 85, align: 'right' },
@@ -157,6 +160,15 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
     ['Payee', request.payee || request.requestedBy],
     ['Status', request.statusLabel],
     ['Prepared By (Maker)', request.maker.name],
+    ...(request.kind === 'payment' ? [
+      ['Currency', request.currency || 'PHP'], ['Payment Method', request.paymentMethod || '-'],
+      ['Due Date', request.dueDate || '-'], ['Requested Payment Date', request.paymentDate || '-'],
+      ...(transfer ? [
+        ['Payee Bank', request.payeeBank || '-'], ['Account Name', request.payeeAccountName || '-'],
+        ['Account Number', request.payeeAccountNumber || '-'],
+        ['Bank Details Verified', request.bankVerified ? `${request.bankVerified.by}, ${request.bankVerified.at.slice(0, 10)}` : 'Not yet verified'],
+      ] : []),
+    ] : []),
   ];
   page.text(MARGIN, y, 'REQUEST INFORMATION', { size: 8, bold: true, color: { r: 0.42, g: 0.42, b: 0.42 } });
   y -= 16;
@@ -169,9 +181,15 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
     y -= 30;
   }
   if (request.purpose) {
-    page.text(MARGIN, y, 'PURPOSE / REMARKS', { size: 7.5, color: { r: 0.45, g: 0.45, b: 0.45 } });
+    page.text(MARGIN, y, request.kind === 'payment' ? 'PAYMENT PURPOSE' : 'PURPOSE / REMARKS', { size: 7.5, color: { r: 0.45, g: 0.45, b: 0.45 } });
     y -= 12;
     for (const line of wrap(request.purpose, 9.5, right - MARGIN, false).slice(0, 4)) { page.text(MARGIN, y, line, { size: 9.5 }); y -= 12; }
+  }
+  if (request.remarks) {
+    y -= 4;
+    page.text(MARGIN, y, 'REMARKS', { size: 7.5, color: { r: 0.45, g: 0.45, b: 0.45 } });
+    y -= 12;
+    for (const line of wrap(request.remarks, 9.5, right - MARGIN, false).slice(0, 3)) { page.text(MARGIN, y, line, { size: 9.5 }); y -= 12; }
   }
   y -= 12;
 
@@ -219,7 +237,7 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
     page.text(MARGIN, y, 'PAYMENT / CHECK DETAILS', { size: 8, bold: true, color: { r: 0.42, g: 0.42, b: 0.42 } });
     y -= 16;
     const details = [['Payment Method', p.method], ['Bank', p.bank || '-'], ['Check No.', p.checkNumber || '-'], ['Check Date', p.checkDate || '-'],
-      ['Check Amount', peso(p.amount)], ['Date Prepared', p.datePrepared], ['Date Released', p.dateReleased || 'Not yet released'], ['Received By', p.receivedBy || '-']];
+      ['Amount Paid', peso(p.amount)], ['Date Prepared', p.datePrepared], ['Date Released', p.dateReleased || 'Not yet released'], ['Received By', p.receivedBy || '-']];
     for (let i = 0; i < details.length; i += 4) {
       details.slice(i, i + 4).forEach(([label, value], offset) => {
         const x = MARGIN + offset * 129;

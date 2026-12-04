@@ -52,8 +52,8 @@ test('only drafts are editable and approval locks the financial record permanent
 test('the maker submits and the approver does everything after that', () => {
   assert.deepEqual(availableActions('payment', 'draft', 'maker'), ['submit']);
   assert.deepEqual(availableActions('payment', 'submitted', 'maker'), [], 'a submitted request is out of the maker\'s hands');
-  assert.deepEqual(availableActions('payment', 'submitted', 'approver').sort(), ['approve', 'cancel', 'reject']);
-  assert.deepEqual(availableActions('payment', 'approved', 'approver').sort(), ['cancel', 'release']);
+  assert.deepEqual(availableActions('payment', 'submitted', 'approver').sort(), ['approve', 'cancel', 'reject', 'verify-bank']);
+  assert.deepEqual(availableActions('payment', 'approved', 'approver').sort(), ['cancel', 'release', 'verify-bank']);
   assert.deepEqual(availableActions('petty_cash', 'approved', 'approver').sort(), ['cancel', 'disburse']);
   assert.deepEqual(availableActions('petty_cash', 'disbursed', 'approver').sort(), ['cancel', 'return']);
   assert.deepEqual(availableActions('payment', 'paid', 'viewer'), []);

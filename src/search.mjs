@@ -13,6 +13,7 @@ export function clauses(store, actor, query) {
   const where = ['1 = 1'], params = [];
   if (!seesAllRequests(actor)) { where.push('r.maker_id = ?'); params.push(actor.id); }
   if (query.kind) { where.push('r.kind = ?'); params.push(query.kind); }
+  if (query.currency) { where.push('r.currency = ?'); params.push(query.currency); }
   if (query.status) {
     const statuses = query.status.split(',').map(s => s.trim()).filter(s => STATUSES.includes(s));
     if (!statuses.length) { where.push('1 = 0'); } else { where.push(`r.status IN (${statuses.map(() => '?').join(',')})`); params.push(...statuses); }
@@ -39,7 +40,7 @@ export function clauses(store, actor, query) {
 const summary = (store, row, withLines) => ({
   id: row.id, kind: row.kind, number: row.number, status: row.status, statusLabel: STATUS_LABELS[row.status],
   dateRequested: row.date_requested, requestedBy: row.requested_by, payee: row.payee, purpose: row.purpose,
-  finalApprover: row.final_approver, total: toPeso(row.total_cents), maker: row.maker_name, approver: row.approver_name || '',
+  finalApprover: row.final_approver, total: toPeso(row.total_cents), currency: row.currency || 'PHP', maker: row.maker_name, approver: row.approver_name || '',
   submittedAt: row.submitted_at, decidedAt: row.decided_at, settledAt: row.settled_at,
   cancelled: row.status === 'cancelled', cancelReason: row.cancel_reason,
   comments: row.comments ?? 0,
@@ -48,15 +49,23 @@ const summary = (store, row, withLines) => ({
   ...(withLines ? { lines: linesOf(store, row.id) } : {}),
 });
 
+export const BASE_CURRENCY = 'PHP';
+const foreignTotals = (rows, except) => rows.filter(row => row.currency !== except && row.amount)
+  .map(row => ({ currency: row.currency, amount: toPeso(row.amount) }));
+
 export function listRequests(store, actor, input = {}) {
   const query = searchSchema.parse(input);
   const { sql, params } = clauses(store, actor, query);
   const from = `FROM requests r LEFT JOIN payments p ON p.request_id = r.id WHERE ${sql}`;
-  const totals = store.get(`SELECT COUNT(*) AS n, COALESCE(SUM(r.total_cents), 0) AS amount ${from}`, ...params);
+  // Amounts in different currencies are never added together: the headline amount is in one
+  // currency (pesos unless the list is filtered to another) and the rest are listed beside it.
+  const byCurrency = store.all(`SELECT r.currency, COUNT(*) AS n, COALESCE(SUM(r.total_cents), 0) AS amount ${from} GROUP BY r.currency ORDER BY r.currency`, ...params);
+  const currency = query.currency || BASE_CURRENCY;
+  const totals = { n: byCurrency.reduce((sum, row) => sum + row.n, 0), amount: byCurrency.find(row => row.currency === currency)?.amount ?? 0 };
   const rows = store.all(`SELECT r.*, p.check_number, p.check_date, p.date_released, p.method,
     (SELECT COUNT(*) FROM audit a WHERE a.entity_kind = 'request' AND a.entity_id = r.id AND a.action = 'comment') AS comments
     ${from} ORDER BY r.date_requested DESC, r.number DESC LIMIT ? OFFSET ?`, ...params, query.limit, query.offset);
-  return { total: totals.n, amount: toPeso(totals.amount), limit: query.limit, offset: query.offset, rows: rows.map(row => summary(store, row, !!query.categoryId)) };
+  return { total: totals.n, amount: toPeso(totals.amount), currency, foreign: foreignTotals(byCurrency, currency), limit: query.limit, offset: query.offset, rows: rows.map(row => summary(store, row, !!query.categoryId)) };
 }
 
 // Used by reports and exports, which need the whole matching set rather than one page.
@@ -69,14 +78,21 @@ export function allMatching(store, actor, input = {}) {
 
 export function dashboard(store, actor) {
   const { sql, params } = clauses(store, actor, searchSchema.parse({}));
-  const counts = store.all(`SELECT kind, status, COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS amount FROM requests r WHERE ${sql} GROUP BY kind, status`, ...params);
+  const counts = store.all(`SELECT kind, status, currency, COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS amount FROM requests r WHERE ${sql} GROUP BY kind, status, currency`, ...params);
   const build = kind => {
     const card = { count: {}, amount: {}, total: 0, totalAmount: 0 };
     for (const status of STATUSES) { card.count[status] = 0; card.amount[status] = 0; }
+    // Every request is counted; only peso amounts are summed into the peso figures, and each
+    // other currency gets its own total so pesos and dollars are never added together.
+    const foreign = {};
     for (const row of counts.filter(c => c.kind === kind)) {
-      card.count[row.status] = row.n; card.amount[row.status] = toPeso(row.amount);
-      card.total += row.n; card.totalAmount = toPeso(toCentavos(card.totalAmount) + row.amount);
+      card.count[row.status] += row.n; card.total += row.n;
+      if ((row.currency || BASE_CURRENCY) === BASE_CURRENCY) {
+        card.amount[row.status] = toPeso(toCentavos(card.amount[row.status]) + row.amount);
+        card.totalAmount = toPeso(toCentavos(card.totalAmount) + row.amount);
+      } else foreign[row.currency] = (foreign[row.currency] ?? 0) + row.amount;
     }
+    card.foreign = foreignTotals(Object.entries(foreign).sort().map(([currency, amount]) => ({ currency, amount })), BASE_CURRENCY);
     card.forApproval = card.count.submitted;
     card.forApprovalAmount = card.amount.submitted;
     return card;
@@ -108,6 +124,6 @@ export function dashboard(store, actor) {
 function categoryBreakdown(store, sql, params, limit = 8) {
   return store.all(`SELECT c.id, c.name, COALESCE(SUM(l.amount_cents), 0) AS amount FROM requests r
       JOIN request_lines l ON l.request_id = r.id JOIN categories c ON c.id = l.category_id
-    WHERE ${sql} AND r.status NOT IN ('cancelled', 'rejected') GROUP BY c.id ORDER BY amount DESC LIMIT ?`, ...params, limit)
+    WHERE ${sql} AND r.status NOT IN ('cancelled', 'rejected') AND r.currency = 'PHP' GROUP BY c.id ORDER BY amount DESC LIMIT ?`, ...params, limit)
     .map(row => ({ id: row.id, name: row.name, amount: toPeso(row.amount) }));
 }

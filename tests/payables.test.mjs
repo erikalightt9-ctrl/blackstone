@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newStore, actors, categoryId } from './helpers.mjs';
+import { newStore, actors, categoryId, attachDocument } from './helpers.mjs';
 import {
   createPayable, updatePayable, voidPayable, getPayable, listPayables, payablesSummary,
   uploadPayableDocument, getPayableDocument,
 } from '../src/payables.mjs';
-import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest } from '../src/requests.mjs';
+import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest, verifyBankDetails } from '../src/requests.mjs';
 import { releasePayment } from '../src/payments.mjs';
 
 const TODAY = '2026-10-15';
@@ -27,14 +27,18 @@ function requestFor(store, payable, amount, actor = actors.maker) {
   return createRequest(store, actor, {
     kind: 'payment', dateRequested: '2026-10-10', requestedBy: actor.fullName, payee: payable.supplier,
     purpose: `Payment of ${payable.number}`, finalApprover: 'Vicente Cheng', payableId: payable.id,
+    paymentMethod: 'Bank Transfer', payeeBank: 'BDO', payeeAccountName: payable.supplier, payeeAccountNumber: '0012-3456',
+    dueDate: '2026-10-31', paymentDate: '2026-10-12',
     lines: [{ particulars: payable.description, quantity: 1, unitAmount: amount, categoryId: payable.categoryId }],
   });
 }
 
 function payThrough(store, payable, amount, released = amount) {
   const request = requestFor(store, payable, amount);
+  attachDocument(store, request.id);
   submitRequest(store, actors.maker, request.id);
   decideRequest(store, actors.approver, request.id, 'approve', {});
+  verifyBankDetails(store, actors.releaser, request.id);
   releasePayment(store, actors.releaser, request.id, {
     method: 'Bank Transfer', bank: 'BDO', checkNumber: '', checkDate: '', amount: released, payee: payable.supplier,
     datePrepared: '2026-10-12', dateReleased: '2026-10-12', receivedBy: payable.supplier, remarks: '',

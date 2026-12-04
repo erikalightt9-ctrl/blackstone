@@ -15,7 +15,7 @@ test('a payment request totals its own lines and opens as a numbered draft', () 
   assert.equal(request.lines[1].categoryName, 'Freight & Delivery');
   assert.equal(request.maker.name, 'Ana Maker');
   assert.equal(request.finalApprover, 'Vicente Cheng');
-  assert.deepEqual(request.history.map(h => h.action), ['create']);
+  assert.deepEqual(request.history.map(h => h.action), ['create', 'attach'], 'the draft and its supporting document');
   store.close();
 });
 
@@ -36,7 +36,7 @@ test('a draft can be edited, and editing stops the moment it is submitted', () =
   const request = draftPayment(store);
   const edited = updateRequest(store, actors.maker, request.id, {
     dateRequested: '2026-09-22', requestedBy: 'Ana Maker', payee: 'Metro Office Depot', purpose: 'Revised purpose',
-    finalApprover: 'Demry Cheng',
+    finalApprover: 'Demry Cheng', paymentMethod: 'Check', dueDate: '2026-09-30', paymentDate: '2026-09-28',
     lines: [{ particulars: 'Office Supplies', quantity: 2, unitAmount: 100, categoryId: categoryId(store, 'OFFICE-SUPPLIES') }],
   });
   assert.equal(edited.total, 200);
@@ -101,8 +101,8 @@ test('the full payment request flow records a complete history', () => {
   assert.equal(paid.payment.checkNumber, '0012345');
   assert.equal(paid.payment.dateReleased, '2026-09-23');
   assert.equal(paid.payment.releasedBy, 'Dina Releaser', 'the releaser is taken from the signed-in user');
-  assert.deepEqual(paid.history.map(h => h.action), ['create', 'submit', 'approve', 'release']);
-  assert.deepEqual(paid.history.map(h => h.status), ['draft', 'submitted', 'approved', 'paid']);
+  assert.deepEqual(paid.history.map(h => h.action), ['create', 'attach', 'submit', 'approve', 'release']);
+  assert.deepEqual(paid.history.map(h => h.status), ['draft', 'draft', 'submitted', 'approved', 'paid']);
   assert.equal(paid.total, 850, 'the approved amount is untouched by releasing the payment');
   store.close();
 });
@@ -131,8 +131,9 @@ test('a check payment demands a check number and date', () => {
   decideRequest(store, actors.approver, request.id, 'approve', {});
   const base = { bank: 'BDO', amount: 850, payee: 'Metro', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro', remarks: '' };
   assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...base, method: 'Check', checkNumber: '', checkDate: '' }), /check number and check date/);
-  const transfer = releasePayment(store, actors.releaser, request.id, { ...base, method: 'Bank Transfer', checkNumber: '', checkDate: '', remarks: 'Instapay' });
-  assert.equal(transfer.status, 'paid');
+  assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...base, method: 'Bank Transfer', checkNumber: '', checkDate: '' }), /names no bank account/);
+  const check = releasePayment(store, actors.releaser, request.id, { ...base, method: 'Check', checkNumber: '1001', checkDate: '2026-09-23' });
+  assert.equal(check.status, 'paid');
   store.close();
 });
 

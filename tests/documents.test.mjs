@@ -8,7 +8,7 @@ const pdf = (size = 12) => ({ name: 'receipt.pdf', mime: 'application/pdf', cont
 
 test('a supporting document is stored against the request and listed on it', () => {
   const store = newStore();
-  const request = draftPayment(store);
+  const request = draftPayment(store, {}, actors.maker, { attach: false });
   const document = uploadDocument(store, actors.maker, request.id, pdf());
   assert.equal(document.name, 'receipt.pdf');
   assert.equal(document.size, 12);
@@ -40,7 +40,7 @@ test('a maker cannot attach after submitting, but a reviewer still can', () => {
   submitRequest(store, actors.maker, request.id);
   assert.throws(() => uploadDocument(store, actors.maker, request.id, pdf()), /can no longer be changed by the person who filed it/);
   const added = uploadDocument(store, actors.approver, request.id, pdf());
-  assert.equal(getRequest(store, actors.approver, request.id).documents.length, 1);
+  assert.equal(getRequest(store, actors.approver, request.id).documents.length, 2, 'the maker\'s own and the reviewer\'s');
   assert.equal(added.uploadedBy, 'Carla Approver');
   store.close();
 });

@@ -515,24 +515,19 @@ function headline({ payment, pettyCash, payables }) {
     ${last}</div>`;
 }
 
-function quickActions() {
-  const items = [];
-  if (can('admin', 'maker')) items.push(['payment', 'New payment request'], ['petty_cash', 'New petty cash request']);
-  if (boot.canWritePayables) items.push(['payables', 'Record a bill']);
-  items.push(['reports', 'Run a report']);
-  return `<div class="quick-actions" aria-label="Quick actions">${items.map(([go, label]) => `<button class="small" data-go="${go}" data-quick="${esc(label)}">${icon(go === 'reports' ? 'reports' : 'plus')}${esc(label)}</button>`).join('')}</div>`;
-}
-
 // The dashboard follows the approved reference: a hero with the mascot and greeting, the
-// headline figures, then one module at a time behind a row of module tabs.
-let dashTab = 'payment';
+// headline figures, then every module card in turn.
 const moduleFoot = (note, go, label = 'Open module') =>
   `<div class="module-foot"><span>${esc(note)}</span><button class="small" data-go="${go}">${esc(label)} &rarr;</button></div>`;
+
+// Requests in other currencies are counted but never added into the peso figure; their own
+// totals are listed beside it.
+const foreignNote = foreign => (foreign?.length ? ` &middot; plus ${foreign.map(item => `${esc(item.currency)} ${cash(item.amount)}`).join(', ')}` : '');
 
 function paymentCard(payment) {
   return `<section class="module">
     <div class="module-head"><div><h2><span class="card-emoji">${icon('payment')}</span>Payment Requests</h2><p class="muted sub-note">${plural(payment.total, 'request')} on file</p></div>
-      <div class="lead">${money(payment.totalAmount)}<small>Total filed</small></div></div>
+      <div class="lead">${money(payment.totalAmount)}<small>Total filed${foreignNote(payment.foreign)}</small></div></div>
     <div class="tiles">
       ${tile('Drafts', payment.count.draft, money(payment.amount.draft), ['payment', 'draft'])}
       ${tile('For approval', payment.forApproval, money(payment.forApprovalAmount), ['payment', 'submitted'])}
@@ -590,14 +585,13 @@ function bankCard(bank) {
 function renderOverview(host) {
   const { payment, pettyCash, bank, payables, categories } = boot.dashboard;
   const role = boot.roles.find(r => r.id === auth.user.role)?.label || auth.user.role;
-  const tabs = [
-    ['payment', 'Payment Requests', () => paymentCard(payment)],
-    payables ? ['payables', 'Payables', () => alertsPanel(payables)] : null,
-    ['petty_cash', 'Petty Cash Requests', () => pettyCashCard(pettyCash)],
-    pettyCash.seesFund ? ['fund', 'Petty Cash Fund', () => fundCard(pettyCash)] : null,
-    bank ? ['bank', 'Bank Records', () => bankCard(bank)] : null,
+  const modules = [
+    paymentCard(payment),
+    payables ? alertsPanel(payables) : '',
+    pettyCashCard(pettyCash),
+    pettyCash.seesFund ? fundCard(pettyCash) : '',
+    bank ? bankCard(bank) : '',
   ].filter(Boolean);
-  if (!tabs.some(([id]) => id === dashTab)) dashTab = tabs[0][0];
   host.innerHTML = `<section class="dash-hero">
       <div class="hero-copy"><h1>Finance <span>Dashboard</span></h1>
         <p>Every request, approval, payment and petty cash movement in one place.</p></div>
@@ -605,60 +599,15 @@ function renderOverview(host) {
       <div class="hello-card"><strong>Hi, ${esc(auth.user.fullName)}!</strong><span>${esc(role)}</span><span class="hello-date">${esc(longDate())}</span></div>
     </section>
     ${headline(boot.dashboard)}
-    ${quickActions()}
-    <div class="module-tabs" role="tablist" aria-label="Modules">${tabs.map(([id, label]) => `<button role="tab" id="tab-${id}" data-tab="${id}" aria-controls="dash-module" class="${id === dashTab ? 'active' : ''}" aria-selected="${id === dashTab}" tabindex="${id === dashTab ? 0 : -1}">${icon(id)}${esc(label)}</button>`).join('')}</div>
-    <div id="dash-module" role="tabpanel" aria-labelledby="tab-${dashTab}">${tabs.find(([id]) => id === dashTab)[2]()}</div>
+    <div class="dash-modules">${modules.join('')}</div>
     ${categoriesPanel(categories)}`;
   wireOverview(host);
-  wireTabs(host, tabs);
-}
-
-// Switching modules swaps only the card below the tabs, so the pressed tab keeps focus.
-// Arrow keys move between tabs, as screen-reader users expect of a tab list.
-function wireTabs(host, tabs) {
-  const buttons = [...host.querySelectorAll('[data-tab]')];
-  const panel = host.querySelector('#dash-module');
-  const select = button => {
-    dashTab = button.dataset.tab;
-    buttons.forEach(other => {
-      const on = other === button;
-      other.classList.toggle('active', on);
-      other.setAttribute('aria-selected', String(on));
-      other.tabIndex = on ? 0 : -1;
-    });
-    panel.setAttribute('aria-labelledby', button.id);
-    panel.innerHTML = tabs.find(([id]) => id === dashTab)[2]();
-    wireOverview(panel);
-  };
-  buttons.forEach((button, index) => {
-    button.addEventListener('click', () => select(button));
-    button.addEventListener('keydown', event => {
-      const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-      if (!step) return;
-      event.preventDefault();
-      const target = buttons[(index + step + buttons.length) % buttons.length];
-      target.focus();
-      select(target);
-    });
-  });
 }
 
 function wireOverview(host) {
   host.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => {
     const status = button.dataset.status;
     setPage(button.dataset.go, status !== undefined ? { status } : null);
-    // A quick action lands on its page with the new-record form already open. The list loads
-    // first, so this waits (up to about three seconds) for its New button.
-    if (button.dataset.quick && button.dataset.go !== 'reports') {
-      let tries = 0;
-      const target = button.dataset.go;
-      const open = () => {
-        if (page !== target) return; // the user has gone elsewhere
-        const create = document.querySelector('#content #new');
-        if (create) create.click(); else if (++tries < 30) setTimeout(open, 100);
-      };
-      setTimeout(open, 100);
-    }
   }));
   // Set through the CSSOM: the security policy refuses inline style attributes.
   host.querySelectorAll('[data-share]').forEach(bar => { bar.style.width = `${Math.min(Number(bar.dataset.share) || 0, 100)}%`; });

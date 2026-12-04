@@ -1,7 +1,7 @@
 import { searchSchema, PAYABLE_FILTERS } from './schema.mjs';
 import { toPeso } from './money.mjs';
 import { STATUS_LABELS, KIND_LABELS } from './workflow.mjs';
-import { clauses } from './search.mjs';
+import { clauses, BASE_CURRENCY } from './search.mjs';
 import { ledger, periodSummary } from './pettycash.mjs';
 import { AppError, permit } from './errors.mjs';
 import { PETTY_CASH_FUND_ROLES, PAYABLE_READ_ROLES } from './defaults.mjs';
@@ -13,10 +13,12 @@ const money = cents => toPeso(cents);
 // Cancelled and rejected requests are excluded from expense analysis but keep their own report.
 const REAL_EXPENSE = "r.status NOT IN ('cancelled', 'rejected')";
 
-const report = (id, title, columns, rows, totals = {}) => ({ id, title, columns, rows, totals, generatedAt: new Date().toISOString() });
+const report = (id, title, columns, rows, totals = {}, currency = undefined) => ({ id, title, columns, rows, totals, ...(currency ? { currency } : {}), generatedAt: new Date().toISOString() });
 
+// A request report adds up amounts, so it covers one currency at a time: pesos unless the
+// filter names another. Pesos and dollars are never summed into one total.
 function scope(store, actor, input) {
-  const query = searchSchema.parse(input);
+  const query = searchSchema.parse({ ...input, currency: input.currency || BASE_CURRENCY });
   const { sql, params } = clauses(store, actor, query);
   return { sql, params, query };
 }
@@ -24,31 +26,31 @@ function scope(store, actor, input) {
 // The specification names these two reports exactly; they are not derived from the module label.
 const REGISTER_TITLES = { payment: 'Payment Request Register', petty_cash: 'Petty Cash Register' };
 function register(store, actor, kind, input) {
-  const { sql, params } = scope(store, actor, { ...input, kind });
+  const { sql, params, query } = scope(store, actor, { ...input, kind });
   const rows = store.all(`SELECT r.*, p.check_number, p.date_released FROM requests r LEFT JOIN payments p ON p.request_id = r.id WHERE ${sql} ORDER BY r.number`, ...params);
   const columns = [
     { key: 'number', label: 'Reference No.' }, { key: 'date', label: 'Date' }, { key: 'requestedBy', label: 'Requested By' },
     { key: 'payee', label: 'Payee' }, { key: 'purpose', label: 'Purpose' }, { key: 'status', label: 'Status' },
     { key: 'approver', label: 'Approved By' }, { key: 'finalApprover', label: 'Final Approver' },
     ...(kind === 'payment' ? [{ key: 'checkNumber', label: 'Check No.' }, { key: 'released', label: 'Date Released' }] : [{ key: 'released', label: 'Date Disbursed' }]),
-    { key: 'amount', label: 'Amount', money: true },
+    { key: 'currency', label: 'Currency' }, { key: 'amount', label: 'Amount', money: true },
   ];
   return report(`${kind}-register`, REGISTER_TITLES[kind], columns, rows.map(r => ({
     number: r.number, date: r.date_requested, requestedBy: r.requested_by, payee: r.payee || r.requested_by,
     purpose: r.purpose, status: STATUS_LABELS[r.status], approver: r.approver_name || '', finalApprover: r.final_approver,
-    checkNumber: r.check_number || '', released: r.date_released || (r.settled_at || '').slice(0, 10), amount: money(r.total_cents),
-  })), { amount: money(rows.reduce((sum, r) => sum + r.total_cents, 0)), count: rows.length });
+    checkNumber: r.check_number || '', released: r.date_released || (r.settled_at || '').slice(0, 10), currency: r.currency, amount: money(r.total_cents),
+  })), { amount: money(rows.reduce((sum, r) => sum + r.total_cents, 0)), count: rows.length }, query.currency);
 }
 
 function grouped(store, actor, input, { id, title, select, group, label, join = '', amount = 'r.total_cents', order = 'amount DESC' }) {
-  const { sql, params } = scope(store, actor, input);
+  const { sql, params, query } = scope(store, actor, input);
   const rows = store.all(`SELECT ${select} AS bucket, COUNT(DISTINCT r.id) AS n, COALESCE(SUM(${amount}), 0) AS amount
     FROM requests r ${join} WHERE ${sql} AND ${REAL_EXPENSE} GROUP BY ${group} ORDER BY ${order}`, ...params);
   const total = rows.reduce((sum, row) => sum + row.amount, 0);
   return report(id, title, [
     { key: 'bucket', label }, { key: 'count', label: 'Requests' }, { key: 'amount', label: 'Amount', money: true }, { key: 'share', label: 'Share' },
   ], rows.map(row => ({ bucket: row.bucket || '(unclassified)', count: row.n, amount: money(row.amount), share: total ? `${(row.amount / total * 100).toFixed(1)}%` : '0.0%' })),
-  { amount: money(total), count: rows.reduce((sum, row) => sum + row.n, 0) });
+  { amount: money(total), count: rows.reduce((sum, row) => sum + row.n, 0) }, query.currency);
 }
 
 export const REPORTS = {
@@ -86,18 +88,18 @@ export const REPORTS = {
   }),
 
   'paid-vs-pending': (store, actor, input) => {
-    const { sql, params } = scope(store, actor, input);
+    const { sql, params, query } = scope(store, actor, input);
     const rows = store.all(`SELECT r.kind, CASE WHEN r.status IN ('paid', 'disbursed') THEN 'Settled'
         WHEN r.status IN ('cancelled', 'rejected') THEN 'Closed without payment' ELSE 'Outstanding' END AS bucket,
       COUNT(*) AS n, COALESCE(SUM(r.total_cents), 0) AS amount FROM requests r WHERE ${sql} GROUP BY r.kind, bucket ORDER BY r.kind, bucket`, ...params);
     return report('paid-vs-pending', 'Paid vs. Pending Requests', [
       { key: 'kind', label: 'Module' }, { key: 'bucket', label: 'Settlement' }, { key: 'count', label: 'Requests' }, { key: 'amount', label: 'Amount', money: true },
     ], rows.map(r => ({ kind: KIND_LABELS[r.kind], bucket: r.bucket, count: r.n, amount: money(r.amount) })),
-    { amount: money(rows.reduce((sum, r) => sum + r.amount, 0)), count: rows.reduce((sum, r) => sum + r.n, 0) });
+    { amount: money(rows.reduce((sum, r) => sum + r.amount, 0)), count: rows.reduce((sum, r) => sum + r.n, 0) }, query.currency);
   },
 
   cancelled: (store, actor, input) => {
-    const { sql, params } = scope(store, actor, input);
+    const { sql, params, query } = scope(store, actor, input);
     const rows = store.all(`SELECT r.* FROM requests r WHERE ${sql} AND r.status IN ('cancelled', 'rejected') ORDER BY r.cancelled_at DESC, r.decided_at DESC`, ...params);
     return report('cancelled', 'Cancelled and Rejected Transactions', [
       { key: 'number', label: 'Reference No.' }, { key: 'kind', label: 'Module' }, { key: 'status', label: 'Status' },
@@ -107,7 +109,7 @@ export const REPORTS = {
       number: r.number, kind: KIND_LABELS[r.kind], status: STATUS_LABELS[r.status],
       previousStatus: STATUS_LABELS[r.previous_status] || '', by: r.cancelled_by || r.approver_name || '',
       at: r.cancelled_at || r.decided_at || '', reason: r.cancel_reason || r.decision_remarks || '', amount: money(r.total_cents),
-    })), { amount: money(rows.reduce((sum, r) => sum + r.total_cents, 0)), count: rows.length });
+    })), { amount: money(rows.reduce((sum, r) => sum + r.total_cents, 0)), count: rows.length }, query.currency);
   },
 
   'payables-register': (store, actor, input) => {

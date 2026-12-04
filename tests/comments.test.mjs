@@ -58,7 +58,7 @@ test('comments are permanent and survive into the history', () => {
   submitRequest(store, actors.maker, request.id);
   decideRequest(store, actors.approver, request.id, 'approve', {});
   const final = getRequest(store, actors.admin, request.id);
-  assert.deepEqual(final.history.map(h => h.action), ['create', 'comment', 'submit', 'approve']);
+  assert.deepEqual(final.history.map(h => h.action), ['create', 'attach', 'comment', 'submit', 'approve']);
   assert.equal(final.comments.length, 1, 'the comment stays with the request after approval');
   assert.throws(() => store.run("UPDATE audit SET detail = 'tampered' WHERE action = 'comment'"), /cannot be edited/);
   assert.throws(() => store.run("DELETE FROM audit WHERE action = 'comment'"), /cannot be deleted/);

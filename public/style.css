@@ -461,9 +461,6 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0 14px; }
 .section-heading h2 { font-size: 16px; color: var(--ink); }
 .section-heading > span { color: var(--faint); font-size: 11.5px; }
-.quick-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: -6px 0 24px; }
-.quick-actions button { background: var(--card); box-shadow: var(--shadow); }
-.quick-actions button .icon { color: var(--red); }
 .module.alerts .scroll { border-top: 1px solid var(--line); }
 .bars { padding: 16px 22px; display: grid; gap: 12px; }
 .bar-row { display: grid; grid-template-columns: minmax(120px, 220px) 1fr auto; align-items: center; gap: 14px; font-size: 12.5px; }
@@ -497,12 +494,6 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
 .hello-card span { display: block; font-size: 12px; color: var(--text-2); margin-top: 3px; }
 .hello-card .hello-date { font-weight: 650; color: var(--ink); }
 
-.module-tabs { display: flex; gap: 6px; flex-wrap: wrap; padding: 6px; margin: 0 0 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
-.module-tabs button { border: 0; background: transparent; color: var(--ink); font-weight: 650; font-size: 12.5px; padding: 9px 14px; border-radius: 9px; }
-.module-tabs button:hover { background: var(--brand-soft); color: var(--red); border: 0; }
-.module-tabs button.active { background: linear-gradient(90deg, #e0242b, #c4161d); color: #fff; box-shadow: 0 6px 14px rgba(215, 25, 32, .28); }
-.module-tabs button .icon { width: 16px; height: 16px; }
-.module-tabs button .icon svg { width: 16px; height: 16px; }
 
 /* Module cards: a scarlet band carries the title and headline figure. */
 .module { border-radius: 16px; }
@@ -530,8 +521,6 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
 @media (max-width: 680px) {
   .dash-hero { padding: 20px; min-height: 0; }
   .hero-mascot { width: 76px; }
-  .module-tabs { flex-wrap: nowrap; overflow-x: auto; }
-  .module-tabs button { flex: 0 0 auto; }
 }
 
 /* ------------------------------------------------------------------ 15. sign in */
@@ -635,7 +624,7 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
 /* ------------------------------------------------------------------ 18. print: plain, black on white */
 @media print {
   :root, html, body { background: #fff !important; color: #111 !important; }
-  .sidebar, .topbar, .toolbar, .actions, button, #toast, .scrim, .quick-actions, .pager { display: none !important; }
+  .sidebar, .topbar, .toolbar, .actions, button, #toast, .scrim, .pager { display: none !important; }
   .shell { display: block; }
   .content { padding: 0; max-width: none; }
   .panel, .module, .summary-item, .detail-grid > div, .tile, .period-summary div, th, tfoot td, tbody tr { background: #fff !important; box-shadow: none !important; border-color: #ccc !important; color: #111 !important; }
