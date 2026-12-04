@@ -736,7 +736,7 @@ async function renderSettings(host) {
 
   host.querySelector('#new-category').addEventListener('click', () => categoryDialog());
   host.querySelectorAll('[data-category]').forEach(button => button.addEventListener('click', () => categoryDialog(categories.find(c => c.id === button.dataset.category))));
-  host.querySelector('#new-user').addEventListener('click', userDialog);
+  host.querySelector('#new-user').addEventListener('click', () => userDialog());
   host.querySelector('#save-config').addEventListener('click', async () => {
     const value = id => host.querySelector(`#${id}`).value.trim();
     try {
