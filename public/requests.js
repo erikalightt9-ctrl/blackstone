@@ -5,6 +5,8 @@ export function createRequestsView(ctx) {
   const KIND = { payment: { title: 'Payment Requests', eyebrow: 'Disbursement by check or transfer' }, petty_cash: { title: 'Petty Cash Requests', eyebrow: 'Cash released from the petty cash fund' } };
   const ACTION_LABELS = { submit: 'Submit for approval', approve: 'Record approval', reject: 'Reject', cancel: 'Cancel request', release: 'Release payment', disburse: 'Disburse cash', return: 'Record return to fund' };
   const PRIMARY = new Set(['submit', 'approve', 'release', 'disburse']);
+  // Releasing money is the step that cannot be taken back, so it carries the scarlet accent.
+  const MONEY_OUT = new Set(['release', 'disburse']);
 
   let kind = 'payment', filters = { text: '', status: '', from: '', to: '', categoryId: '' }, host = null, lines = [];
 
@@ -202,7 +204,7 @@ export function createRequestsView(ctx) {
     `<button data-pdf="">Standard copy (PDF)</button>
       ${accounting ? '<button data-pdf="?copy=accounting">Accounting copy (PDF)</button>' : ''}
       ${editable ? '<button id="edit">Edit draft</button>' : ''}
-      ${actions.map(action => `<button class="${PRIMARY.has(action) ? 'primary' : action === 'cancel' || action === 'reject' ? 'danger' : ''}" data-action="${action}">${esc(ACTION_LABELS[action] || action)}</button>`).join('')}
+      ${actions.map(action => `<button class="${MONEY_OUT.has(action) ? 'important' : PRIMARY.has(action) ? 'primary' : action === 'cancel' || action === 'reject' ? 'danger' : ''}" data-action="${action}">${esc(ACTION_LABELS[action] || action)}</button>`).join('')}
       <button id="close">Close</button>`);
 
     document.querySelector('#close').addEventListener('click', closeDialog);
