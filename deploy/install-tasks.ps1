@@ -50,7 +50,7 @@ if ($caddy) {
 
 # A verified backup every hour. Nightly would leave a whole day's approvals at risk; hourly
 # costs a fraction of a second and caps the loss at an hour.
-$hourly = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 1)
+$hourly = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Hours 1)
 Register-ScheduledTask -TaskName 'FinancialMonitoringBackup' -Principal $principal `
     -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable) `
     -Trigger $hourly `
