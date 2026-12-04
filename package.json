@@ -18,7 +18,7 @@
     "mail:check": "node scripts/mail-check.mjs"
   },
   "dependencies": {
-    "nodemailer": "^10.0.10",
-    "zod": "^4.4.3"
+    "nodemailer": "^10.6.3",
+    "zod": "^4.6.7"
   }
 }
