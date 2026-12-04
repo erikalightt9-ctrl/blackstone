@@ -4,6 +4,7 @@
 export function createAccountsView(ctx) {
   const { api, esc, cash, stamp, toast, fail, openDialog, closeDialog, refresh } = ctx;
   let host = null, tab = 'accounts';
+  let loaded = { accounts: [], banks: [], currencies: [] };
 
   const boot = () => ctx.boot;
 
@@ -15,6 +16,7 @@ export function createAccountsView(ctx) {
       [accounts, banks, currencies] = await Promise.all([api('/bank-accounts'), api('/banks'), api('/currencies')]);
     } catch (error) { fail(error); host.innerHTML = '<div class="empty">Could not load the bank accounts.</div>'; return; }
 
+    loaded = { accounts, banks, currencies };
     const counts = { accounts: accounts.length, banks: banks.length, currencies: currencies.length };
     host.innerHTML = `<div class="page-head"><div><div class="eyebrow">Reference data</div><h1>Bank Accounts</h1>
         <p class="muted">${counts.accounts} account${counts.accounts === 1 ? '' : 's'} across ${counts.banks} bank${counts.banks === 1 ? '' : 's'} in ${new Set(accounts.map(a => a.currency)).size || 0} currenc${new Set(accounts.map(a => a.currency)).size === 1 ? 'y' : 'ies'}</p></div>
@@ -107,14 +109,16 @@ export function createAccountsView(ctx) {
     } catch (error) { fail(error); }
   }
 
-  function dialog({ title, notice, fields, save, url, done, remove }) {
+  function dialog({ title, notice, fields, save, url, done, remove, extra = null, body = '' }) {
     openDialog(title,
-      `${notice ? `<div class="notice">${notice}</div>` : ''}<div class="form-grid">${fields.map(field).join('')}</div>`,
-      `${remove ? `<button class="danger" id="remove">${esc(remove.label)}</button>` : ''}
+      `${notice ? `<div class="notice">${notice}</div>` : ''}<div class="form-grid">${fields.map(field).join('')}</div>${body}`,
+      `${remove ? '<button class="danger" id="remove">Remove</button>' : ''}
+       ${extra ? `<button id="extra">${esc(extra.label)}</button>` : ''}
        <button id="cancel">Cancel</button><button class="primary" id="save">${esc(save)}</button>`);
     document.querySelector('#cancel').addEventListener('click', closeDialog);
     document.querySelector('#save').addEventListener('click', () => submit(fields, url, done));
     document.querySelector('#remove')?.addEventListener('click', () => confirmRemove(remove));
+    document.querySelector('#extra')?.addEventListener('click', () => extra.run());
   }
 
   // Removal is only ever offered; whether it is allowed is the server's decision, and it
@@ -127,12 +131,12 @@ export function createAccountsView(ctx) {
     document.querySelector('#confirm').addEventListener('click', () => submit([], url, done, 'DELETE'));
   }
 
-  function accountForm(account, banks, currencies) {
+  function accountForm(account, banks, currencies, preset = {}) {
     const usable = banks.filter(bank => bank.active || bank.id === account?.bankId);
     const offered = currencies.filter(currency => currency.active || currency.code === account?.currency);
     const fields = [
-      ['bankId', 'Bank', 'select', usable.map(bank => ({ value: bank.id, label: bank.active ? bank.name : `${bank.name} (not in use)` })), account?.bankId || usable[0]?.id],
-      ['accountName', 'Account name', 'text', null, account?.accountName || ''],
+      ['bankId', 'Bank', 'select', usable.map(bank => ({ value: bank.id, label: bank.active ? bank.name : `${bank.name} (not in use)` })), account?.bankId || preset.bankId || usable[0]?.id],
+      ['accountName', 'Account name', 'text', null, account?.accountName || preset.accountName || ''],
       ['accountNumber', 'Account number', 'text', null, account?.accountNumber || ''],
       ['currency', account?.entries ? 'Currency (fixed - the account holds entries)' : 'Currency', 'select',
         offered.map(currency => ({ value: currency.code, label: `${currency.code} - ${currency.name}` })),
@@ -179,6 +183,11 @@ export function createAccountsView(ctx) {
       save: bank ? 'Save bank' : 'Add bank',
       url: bank ? `/banks/${bank.id}` : '/banks',
       done: bank ? 'Bank updated.' : 'Bank added.',
+      body: bank ? heldAccounts(bank) : '',
+      extra: bank?.active ? {
+        label: 'Add account number',
+        run: () => accountForm(null, loaded.banks, loaded.currencies, { bankId: bank.id, accountName: bank.shortName || '' }),
+      } : null,
       remove: bank ? {
         url: `/banks/${bank.id}`,
         done: 'Bank removed.',
@@ -187,6 +196,15 @@ export function createAccountsView(ctx) {
           : `<strong>${esc(bank.name)}</strong> holds no accounts, so it can be removed outright.`,
       } : null,
     });
+  }
+
+  // The accounts at one bank with their numbers, so the bank's dialog shows what it holds.
+  function heldAccounts(bank) {
+    const rows = loaded.accounts.filter(account => account.bankId === bank.id);
+    return `<h3 class="gap-lg">Accounts at this bank</h3>${rows.length
+      ? `<table><thead><tr><th>Account name</th><th>Account number</th><th>Currency</th></tr></thead><tbody>${rows.map(row =>
+        `<tr><td>${esc(row.accountName)}</td><td><span class="ref">${esc(row.accountNumber || '\u2014')}</span></td><td>${esc(row.currency)}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">No account recorded yet. Use <strong>Add account number</strong> to record one.</p>'}`;
   }
 
   function currencyForm(currency) {
