@@ -9,9 +9,12 @@
 /* ------------------------------------------------------------------ 1. design tokens */
 :root {
   color-scheme: light;
-  /* brand */
+  /* brand: the approved palette (deep burgundy, scarlet red, navy, soft gray) */
+  --burgundy: #640d0d;
   --brand: #d71920;
-  --ink: #14203a;
+  --navy: #172943;
+  --navy-2: #22375a;
+  --ink: var(--navy);
   --brand-soft: #fdeeee;
   --brand-line: #f3c4c6;
   --red: #d71920;
@@ -19,7 +22,7 @@
   --red-soft: #fdecec;
   --red-line: #f4c2c4;
   /* surfaces */
-  --bg: #f4f6f9;
+  --bg: #f4f6fa;
   --card: #ffffff;
   --card-2: #f8fafc;
   --hover: #f1f5fa;
@@ -44,6 +47,11 @@
   /* type */
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --fs-xs: 11px; --fs-sm: 12.5px; --fs-md: 14px; --fs-lg: 17px; --fs-xl: 25px;
+  /* spacing scale, control and row sizes, icons */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+  --control-h: 40px; --control-h-sm: 32px; --row-pad-y: 12px; --row-pad-x: 18px;
+  --icon-sm: 16px; --icon-md: 18px; --icon-lg: 22px;
+  /* breakpoints (used literally in the media queries below): 1280 and 1100 laptop, 960 tablet, 680 phone */
   /* layout */
   --sidebar: 260px; --sidebar-mini: 74px; --topbar: 64px;
   --gutter: clamp(16px, 2.6vw, 34px);
@@ -125,7 +133,7 @@ input.amount { text-align: right; font-variant-numeric: tabular-nums; }
   position: sticky; top: 0; height: 100vh; z-index: 30; display: flex; flex-direction: column; color: #fff; overflow: hidden;
   background:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 230' preserveAspectRatio='none'%3E%3Cpath d='M0 230V150l34-30 22 14 48-78 26 34 22-16 34 46 30-24 44 38v96z' fill='%233a1517'/%3E%3Cpath d='M104 56l14 26-9 9 21 3 22-16' fill='none' stroke='%23ffffff' stroke-opacity='.16' stroke-width='1.5'/%3E%3Cpath d='M0 230v-48l46-36 36 26 44-50 42 44 38-24 54 40v48z' fill='%23200c0e'/%3E%3Cpath d='M0 230v-26l60-26 50 18 60-30 90 30v34z' fill='%23120708'/%3E%3C/svg%3E") bottom / 100% 230px no-repeat,
-    linear-gradient(180deg, #a8121b 0%, #86101a 34%, #5e0b14 64%, #26090d 100%);
+    linear-gradient(180deg, #a8121b 0%, #86101a 30%, var(--burgundy) 64%, #3a0707 100%);
   box-shadow: 4px 0 24px rgba(120, 10, 15, .18);
 }
 .sidebar .brand {
@@ -264,6 +272,8 @@ input.amount { text-align: right; font-variant-numeric: tabular-nums; }
 button.tile { display: block; width: 100%; cursor: pointer; }
 button.tile:hover { background: var(--brand-soft); border: 0; }
 button.tile:hover strong { color: var(--brand); }
+button.tile.selected { background: var(--brand-soft); box-shadow: inset 0 -3px 0 var(--brand); }
+button.tile.selected strong { color: var(--brand); }
 .tile.urgent strong { color: var(--red); }
 .module-foot { padding: 12px 22px; background: var(--card-2); border-top: 1px solid var(--line); font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .module-foot > span:last-child { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -287,10 +297,10 @@ button.tile:hover strong { color: var(--brand); }
 .scroll-short { max-height: 280px; }
 table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: var(--fs-sm); text-align: left; }
 th {
-  position: sticky; top: 0; z-index: 1; background: #f7f8fa; color: var(--ink); font-size: 10.5px;
-  letter-spacing: .8px; text-transform: uppercase; font-weight: 700; white-space: nowrap; border-bottom: 2px solid var(--brand-line);
+  position: sticky; top: 0; z-index: 1; background: var(--navy); color: #fff; font-size: 10.5px;
+  letter-spacing: .8px; text-transform: uppercase; font-weight: 700; white-space: nowrap; border-bottom: 2px solid var(--brand);
 }
-td, th { padding: 12px 18px; vertical-align: top; }
+td, th { padding: var(--row-pad-y) var(--row-pad-x); vertical-align: top; }
 td { color: var(--text-2); border-bottom: 1px solid var(--line); }
 th.right, td.right { text-align: right; font-variant-numeric: tabular-nums; }
 td.right { color: var(--text); font-weight: 600; white-space: nowrap; }
@@ -304,10 +314,10 @@ td .ref { font-weight: 700; color: var(--brand); letter-spacing: .1px; white-spa
 td small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
 tfoot td { font-weight: 700; color: var(--ink); background: var(--brand-soft); border-top: 2px solid var(--brand-line); border-bottom: 0; }
 th.sortable { cursor: pointer; user-select: none; }
-th.sortable:hover { color: var(--ink); background: #f1f2f5; }
-th.sortable::after { content: "\2195"; margin-left: 6px; opacity: .35; }
-th.sorted-asc::after { content: "\2191"; opacity: 1; color: var(--red); }
-th.sorted-desc::after { content: "\2193"; opacity: 1; color: var(--red); }
+th.sortable:hover { color: #fff; background: var(--navy-2); }
+th.sortable::after { content: "\2195"; margin-left: 6px; opacity: .5; }
+th.sorted-asc::after { content: "\2191"; opacity: 1; color: #ff9da1; }
+th.sorted-desc::after { content: "\2193"; opacity: 1; color: #ff9da1; }
 tr.voided td { opacity: .55; text-decoration: line-through; }
 tr.voided td small { text-decoration: none; }
 .line-table input, .line-table select { width: 100%; font-size: 12.5px; padding: 8px 9px; }
@@ -355,6 +365,9 @@ td small.has-comments { color: var(--red); font-weight: 600; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .field { display: flex; flex-direction: column; gap: 7px; font-size: 12px; font-weight: 650; color: var(--text-2); }
 .field.full { grid-column: 1 / -1; }
+.req { color: var(--red); font-weight: 800; margin-left: 3px; }
+.req-note { margin: 0 0 var(--sp-4); font-size: 11.5px; color: var(--muted); }
+.req-note .req { margin: 0 2px 0 0; }
 .field.check { flex-direction: row; align-items: center; gap: 9px; }
 .field small { font-weight: 400; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 .field input, .field select, .field textarea { width: 100%; }
@@ -391,9 +404,10 @@ dialog::backdrop { background: rgba(25, 12, 14, .45); backdrop-filter: blur(2px)
 .history time { color: var(--muted); font-size: 11px; display: block; }
 
 /* ------------------------------------------------------------------ 13. toast */
-#toast { position: fixed; bottom: 22px; right: 22px; z-index: 60; background: var(--ink); color: #fff; border-left: 4px solid var(--green); padding: 13px 18px; border-radius: 10px; font-size: 13px; max-width: 420px; display: none; box-shadow: var(--shadow-pop); }
+#toast { position: fixed; inset: auto 22px 22px auto; margin: 0; z-index: 60; background: var(--ink); color: #fff; border: 0; border-left: 4px solid var(--green); padding: 13px 18px; border-radius: 10px; font-size: 13px; max-width: 420px; display: none; box-shadow: var(--shadow-pop); }
 #toast.visible { display: block; animation: rise .2s ease-out; }
 #toast.stop { border-left-color: var(--red); background: #5c0d11; }
+dialog #toast { inset: 22px 22px auto auto; } /* clear of the dialog's own buttons */
 
 /* ------------------------------------------------------------------ 14. dashboard */
 .dashboard-head { align-items: center; flex-wrap: nowrap; }
@@ -617,6 +631,7 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
   .panel, .module, .summary-item, .detail-grid > div, .tile, .period-summary div, th, tfoot td, tbody tr { background: #fff !important; box-shadow: none !important; border-color: #ccc !important; color: #111 !important; }
   td, th, strong, h1, h2, .tile strong, td.right { color: #111 !important; }
   td, th { border-bottom: 1px solid #ddd !important; }
+  th.sortable::after { content: none !important; }
   .muted, td small, .eyebrow { color: #555 !important; }
   .scroll { max-height: none; overflow: visible; }
   tr.paged-out { display: table-row !important; }

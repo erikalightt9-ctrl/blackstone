@@ -151,7 +151,8 @@ export function createBankView(ctx) {
     openDialog(record ? `Correct bank entry ${record.reference || record.entryDate}` : 'Encode bank transaction',
       `<div class="notice">Copy the line as the passbook shows it. A line is either a withdrawal or a deposit; the running balance is worked out for you.${record ? ' Every correction is recorded against this entry with the old and new values, and later balances are re-worked.' : ''}</div>
        <div class="form-grid">${fields.map(field).join('')}</div>`,
-      `<button id="cancel">Cancel</button><button class="primary" id="save">${record ? 'Save correction' : 'Encode entry'}</button>`);
+      `<button id="cancel">Cancel</button><button class="primary" id="save">${record ? 'Save correction' : 'Encode entry'}</button>`,
+      { required: ['description'] });
     document.querySelector('#cancel').addEventListener('click', closeDialog);
     document.querySelector('#save').addEventListener('click', () => collect(fields, record ? `/bank/${record.id}` : '/bank',
       `Bank entry ${record ? 'corrected' : 'encoded'}.`));

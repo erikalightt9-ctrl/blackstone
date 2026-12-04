@@ -32,6 +32,7 @@ export function createRequestsView(ctx) {
     host.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(KIND[kind].eyebrow)}</div><h1>${esc(KIND[kind].title)}</h1>
         <p class="muted">${data.total} shown &middot; ${money(data.amount)} total${kind === 'petty_cash' ? ` &middot; fund on hand ${money(boot().dashboard.pettyCash.balance)}` : ''}</p></div>
       <div class="actions">${canCreate() ? `<button class="primary" id="new">New ${kind === 'payment' ? 'payment request' : 'petty cash request'}</button>` : ''}</div></div>
+      ${statusTiles(card)}
       <section class="panel">
         <div class="toolbar">
           <label class="grow">Search<input id="f-text" value="${esc(filters.text)}" placeholder="Reference, requester, payee or particulars"></label>
@@ -46,10 +47,28 @@ export function createRequestsView(ctx) {
         <div class="module-foot"><span>${esc(card.total)} on file in this module</span><span>Approved figures are permanently locked.</span></div>
       </section>`;
     host.querySelector('#new')?.addEventListener('click', () => form(null));
+    host.querySelectorAll('[data-filter]').forEach(button => button.addEventListener('click', () => {
+      filters = { text: '', status: button.dataset.filter, from: '', to: '', categoryId: '' };
+      render(host, kind);
+    }));
     host.querySelector('#apply').addEventListener('click', apply);
     host.querySelector('#clear').addEventListener('click', () => { filters = { text: '', status: '', from: '', to: '', categoryId: '' }; render(host, kind); });
     host.querySelectorAll('[data-id]').forEach(row => row.addEventListener('click', () => detail(row.dataset.id)));
     host.querySelector('#f-text').addEventListener('keydown', event => { if (event.key === 'Enter') apply(); });
+  }
+  // The module's figures at a glance, one card per stage; a card filters the list to it.
+  // The selected stage is marked so the cards double as a status filter.
+  function statusTiles(card) {
+    const paid = kind === 'payment' ? 'paid' : 'disbursed';
+    const stages = [
+      ['draft', 'Drafts', card.count.draft, card.amount.draft],
+      ['submitted', 'Pending approval', card.forApproval, card.forApprovalAmount],
+      ['approved', kind === 'payment' ? 'Approved, for release' : 'Approved, for disbursement', card.count.approved, card.amount.approved],
+      [paid, kind === 'payment' ? 'Released' : 'Disbursed', card.count[paid], card.amount[paid]],
+    ];
+    return `<section class="module"><div class="tiles">${stages.map(([status, label, count, amount]) =>
+      `<button class="tile${filters.status === status ? ' selected' : ''}" data-filter="${status}" aria-pressed="${filters.status === status}">
+        <strong>${esc(count)}</strong><span>${esc(label)}</span><em>${money(amount)}</em></button>`).join('')}</div></section>`;
   }
   function apply() {
     for (const key of Object.keys(filters)) filters[key] = host.querySelector(`#f-${key}`)?.value || '';
@@ -275,7 +294,8 @@ export function createRequestsView(ctx) {
       return `<label class="field">${esc(label)}<input id="${id}" type="${type}" value="${esc(value ?? '')}"></label>`;
     };
     openDialog(spec.title, `${spec.note ? `<div class="notice">${esc(spec.note)}</div>` : ''}<div class="form-grid">${spec.fields.map(field).join('')}</div>`,
-      `<button id="back">Back</button><button class="primary" id="confirm">${esc(spec.title)}</button>`);
+      `<button id="back">Back</button><button class="primary" id="confirm">${esc(spec.title)}</button>`,
+      { required: action === 'release' ? ['payee'] : [] });
     document.querySelector('#back').addEventListener('click', () => detail(request.id));
     document.querySelector('#confirm').addEventListener('click', () => {
       const body = {};

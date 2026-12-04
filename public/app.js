@@ -79,22 +79,71 @@ async function send(path, body, method) {
   return data;
 }
 
+// An open modal dialog covers the page and dims it, so while one is open the message is moved
+// inside it: a validation error from a form must be readable while the form is still open.
 export function toast(message, isError = false) {
-  toastBox.textContent = message;
+  const holder = dialog.open ? dialog : document.body;
+  const moved = toastBox.parentElement !== holder;
+  if (moved) holder.append(toastBox);
   toastBox.classList.toggle('stop', isError);
   toastBox.classList.add('visible');
+  // A live region that has just moved may miss a change made in the same moment, so the
+  // text is set a frame later to make sure screen readers announce it.
+  if (moved) { toastBox.textContent = ''; requestAnimationFrame(() => { toastBox.textContent = message; }); }
+  else toastBox.textContent = message;
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => toastBox.classList.remove('visible'), 5200);
 }
 export const fail = error => toast(error.message || String(error), true);
 
-export function openDialog(title, bodyHtml, footerHtml = '') {
+// Fields the server refuses to save without, wherever they appear. Taken from src/schema.mjs;
+// a field that is required in one form only (a bank entry's particulars, a release's payee)
+// is passed by that form as an extra.
+const REQUIRED_FIELDS = ['dateRequested', 'requestedBy', 'supplier', 'billDate', 'dueDate', 'amount', 'entryDate',
+  'receivedBy', 'datePrepared', 'dateReleased', 'reason', 'balance', 'accountName', 'code', 'name', 'username',
+  'fullName', 'email', 'next', 'identifier', 'pay-amount', 'pay-date'];
+
+// Marks each required field with a scarlet asterisk after its label text, tells assistive
+// technology, and adds one legend to the dialog. The server still validates everything.
+function markRequired(extra) {
+  let marked = 0;
+  for (const id of [...REQUIRED_FIELDS, ...extra]) {
+    const control = dialog.querySelector(`.dialog-body [id="${id}"]`);
+    const label = control?.closest('label.field');
+    if (!label || control.disabled || label.classList.contains('check')) continue;
+    control.setAttribute('aria-required', 'true');
+    const text = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+    if (!text) continue;
+    // The label is a column of text and control, so the text and its star share one line.
+    const caption = document.createElement('span');
+    caption.className = 'field-caption';
+    text.before(caption);
+    caption.append(text);
+    const star = document.createElement('span');
+    star.className = 'req'; star.setAttribute('aria-hidden', 'true'); star.textContent = '*';
+    caption.append(star);
+    marked++;
+  }
+  if (marked) dialog.querySelector('.dialog-body').insertAdjacentHTML('afterbegin', '<p class="req-note"><span class="req" aria-hidden="true">*</span>Required field</p>');
+}
+
+export function openDialog(title, bodyHtml, footerHtml = '', { required = [] } = {}) {
   dialog.innerHTML = `<form method="dialog"><div class="dialog-head"><h2>${esc(title)}</h2><button class="ghost" value="cancel" aria-label="Close">&#10005;</button></div></form>
     <div class="dialog-body">${bodyHtml}</div><div class="dialog-foot">${footerHtml}</div>`;
+  markRequired(required);
   if (!dialog.open) dialog.showModal();
+  // A message still showing stays readable above the dialog rather than under its backdrop.
+  if (toastBox.classList.contains('visible')) dialog.append(toastBox);
   return dialog;
 }
-export const closeDialog = () => dialog.close();
+// Closing hands a message back to the page, so a confirmation given just before the dialog
+// closes is not hidden with it.
+export const closeDialog = () => {
+  if (dialog.contains(toastBox)) document.body.append(toastBox);
+  dialog.close();
+};
+// The close button and Escape close the dialog without closeDialog, so the same hand-back runs here.
+dialog.addEventListener('close', () => { if (dialog.contains(toastBox)) document.body.append(toastBox); });
 // Getters, not snapshots: a view is built once and must always read the live session and
 // bootstrap data, which every committed change refreshes underneath it.
 export const context = () => ({
@@ -638,7 +687,8 @@ function passwordDialog() {
 async function renderSettings(host) {
   host.innerHTML = '<div class="loading">Loading settings&hellip;</div>';
   const [categories, users, config] = await Promise.all([api('/categories?all=1'), api('/users'), api('/config')]);
-  host.innerHTML = `<div class="page-head"><div><div class="eyebrow">Administration</div><h1>Settings</h1></div></div>
+  host.innerHTML = `<div class="page-head"><div><div class="eyebrow">Administration</div><h1>Settings</h1>
+      <p class="muted">Accounting categories, numbering, approvers and the accounts that may sign in.</p></div></div>
     <section class="panel"><div class="panel-head"><div><h2>Accounting Category Master List</h2>
         <p>Categories are internal. They stay off the standard request copy and appear only on the Accounting / Internal copy.</p></div>
       <button class="primary small" id="new-category">Add category</button></div>
@@ -756,7 +806,7 @@ function userDialog(user = null) {
       <label class="field">Role<select id="role">${boot.roles.map(role => `<option value="${role.id}"${role.id === user?.role ? ' selected' : ''}>${esc(role.label)}</option>`).join('')}</select></label>
       <label class="field">Username<input id="username" autocomplete="off" value="${esc(user?.username || '')}"><small>A short name they may sign in with instead of the email. Renaming is safe: nothing is filed under it.</small></label>
       ${user ? '' : '<label class="field">First password<input type="password" id="password" autocomplete="new-password"><small>At least 12 characters. They can change it, or use a reset link.</small></label>'}
-    </div>`, `<button id="cancel">Cancel</button><button class="primary" id="save">${user ? 'Save account' : 'Register account'}</button>`);
+    </div>`, `<button id="cancel">Cancel</button><button class="primary" id="save">${user ? 'Save account' : 'Register account'}</button>`, { required: ['password'] });
   dialog.querySelector('#cancel').addEventListener('click', closeDialog);
   dialog.querySelector('#save').addEventListener('click', async () => {
     const value = id => dialog.querySelector(`#${id}`)?.value.trim() || '';
