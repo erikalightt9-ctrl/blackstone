@@ -40,7 +40,32 @@ const hideMissingLogos = scope => scope.querySelectorAll('img[data-logo]').forEa
 let auth = null, boot = null, page = 'overview', stream = null;
 const views = {};
 
+// A change is sent once. The button that sent it stays disabled until the server answers, so
+// a double click or an impatient second press cannot file the same thing twice.
+// The button is the one the user pressed (recorded on click, which works in every browser,
+// unlike focus); a change sent without a fresh press locks nothing.
+let pressed = null;
+document.addEventListener('click', event => {
+  const button = event.target.closest?.('button');
+  pressed = button ? { button, at: Date.now() } : null;
+}, true);
+const inFlight = new WeakMap(); // button -> number of its changes still being sent
 export async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
+  const fresh = pressed && Date.now() - pressed.at < 1500 && pressed.button.isConnected ? pressed.button : null;
+  const sender = method !== 'GET' && fresh && (inFlight.has(fresh) || !fresh.disabled) ? fresh : null;
+  if (sender) {
+    inFlight.set(sender, (inFlight.get(sender) || 0) + 1);
+    sender.disabled = true; sender.setAttribute('aria-busy', 'true');
+  }
+  try { return await send(path, body, method); } finally {
+    if (sender) {
+      const left = inFlight.get(sender) - 1;
+      if (left > 0) inFlight.set(sender, left);
+      else { inFlight.delete(sender); sender.disabled = false; sender.removeAttribute('aria-busy'); }
+    }
+  }
+}
+async function send(path, body, method) {
   const response = await fetch(`/api${path}`, {
     method, credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': auth?.csrf || '' },
@@ -82,18 +107,70 @@ export const categoriesFor = (selected = '') => boot.categories
   .map(category => `<option value="${category.id}"${category.id === selected ? ' selected' : ''}>${esc(category.name)}${category.active ? '' : ' (inactive)'}</option>`).join('');
 
 const can = (...roles) => roles.includes(auth.user.role);
-// The Dashboard has no nav button of its own: the company logo is the way home.
-const NAV = [
-  { id: 'payables', label: 'Payables', icon: '⏲', needs: b => b.canSeePayables, count: b => b.dashboard.payables?.alerts || 0 },
-  { id: 'payment', label: 'Payment Requests', icon: '✉' },
-  { id: 'petty_cash', label: 'Petty Cash Requests', icon: '☷' },
-  { id: 'fund', label: 'Petty Cash Fund', icon: '₱', needs: b => b.canSeePettyCashFund },
-  { id: 'bank', label: 'Bank Records', icon: '▤', needs: b => b.canEncodeBankRecords || b.user.role === 'viewer' },
-  { id: 'accounts', label: 'Bank Accounts', icon: '⌂', needs: b => b.canManageBankAccounts },
-  { id: 'reports', label: 'Reports', icon: '≡' },
-];
 
-export function setPage(next) { page = next; render(); }
+// Line icons, drawn once here and reused by the navigation, top bar and dashboard.
+const ICONS = {
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  payables: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M12 13.5v3l2 1.2"/>',
+  payment: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  petty_cash: '<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  fund: '<path d="M3 7a2 2 0 0 1 2-2h12v4"/><path d="M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2z"/><circle cx="16" cy="14.5" r="1.2"/>',
+  bank: '<path d="M3 10l9-6 9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/>',
+  accounts: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6.5 15h4"/>',
+  reports: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  settings: '<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>',
+  bell: '<path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  collapse: '<path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
+  pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
+  check: '<path d="M20 6L9 17l-5-5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+};
+export const icon = name => `<span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[name] || ''}</svg></span>`;
+
+// The sidebar groups modules by what they are for. The Dashboard is first, and the logo also
+// leads home.
+const NAV = [
+  { group: 'Overview' },
+  { id: 'overview', label: 'Dashboard', icon: 'dashboard' },
+  { group: 'Transactions' },
+  { id: 'payables', label: 'Payables', icon: 'payables', needs: b => b.canSeePayables, count: b => b.dashboard.payables?.alerts || 0 },
+  { id: 'payment', label: 'Payment Requests', icon: 'payment', count: b => b.dashboard.payment.forApproval || 0 },
+  { id: 'petty_cash', label: 'Petty Cash Requests', icon: 'petty_cash', count: b => b.dashboard.pettyCash.forApproval || 0 },
+  { group: 'Cash & Bank' },
+  { id: 'fund', label: 'Petty Cash Fund', icon: 'fund', needs: b => b.canSeePettyCashFund },
+  { id: 'bank', label: 'Bank Records', icon: 'bank', needs: b => b.canEncodeBankRecords || b.user.role === 'viewer' },
+  { id: 'accounts', label: 'Bank Accounts', icon: 'accounts', needs: b => b.canManageBankAccounts },
+  { group: 'Insights' },
+  { id: 'reports', label: 'Reports', icon: 'reports' },
+  { group: 'Administration', needs: () => can('admin') },
+  { id: 'settings', label: 'Settings', icon: 'settings', needs: () => can('admin') },
+];
+const pageItem = id => NAV.find(item => item.id === id);
+const groupOf = id => {
+  let group = '';
+  for (const item of NAV) { if (item.group) group = item.group; else if (item.id === id) return group; }
+  return '';
+};
+
+// A preset travels with a page change (a dashboard figure opening its records) and is used
+// once, by the view that the change opens.
+let preset = null;
+export function setPage(next, filters = null) {
+  // Opening a page from the menu starts it on its default filters, so a filter carried in from
+  // a dashboard figure never lingers; staying on the same page keeps what the user chose.
+  preset = filters || (next !== page ? {} : null);
+  page = next;
+  document.querySelector('.shell')?.classList.remove('open');
+  window.scrollTo(0, 0);
+  render();
+}
 
 export async function refresh({ silent = false } = {}) {
   try {
@@ -103,12 +180,18 @@ export async function refresh({ silent = false } = {}) {
   } catch (error) { fail(error); }
 }
 
-// The Payables button carries a count of bills overdue or due soon, refreshed with every
-// committed change so the alert is current without a reload.
+// Counts on the menu: bills overdue or due soon, and requests awaiting approval, refreshed with
+// every committed change so the indicators are current without a reload.
 function navButtons() {
-  return NAV.filter(item => !item.needs || item.needs(boot)).map(item => {
+  const visible = NAV.filter(item => !item.needs || item.needs(boot));
+  return visible.map((item, index) => {
+    if (item.group) {
+      const next = visible[index + 1];
+      return next && !next.group ? `<div class="nav-group">${esc(item.group)}</div>` : '';
+    }
     const count = item.count ? item.count(boot) : 0;
-    return `<button data-page="${item.id}" class="${page === item.id ? 'active' : ''}"><span class="icon">${item.icon}</span>${item.label}${count ? `<span class="nav-count" title="Bills overdue or due soon">${count}</span>` : ''}</button>`;
+    const active = page === item.id;
+    return `<button data-page="${item.id}" title="${esc(item.label)}"${active ? ' aria-current="page" class="active"' : ''}>${icon(item.icon)}<span class="nav-label">${esc(item.label)}</span>${count ? `<span class="nav-count">${count}</span>` : ''}</button>`;
   }).join('');
 }
 function renderNav() {
@@ -118,31 +201,168 @@ function renderNav() {
   nav.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page)));
 }
 
+// What needs someone's attention, most urgent first. Each item opens the records it counts.
+function attention() {
+  const { payment, pettyCash, payables } = boot.dashboard;
+  const items = [];
+  if (payables?.overdue.length) items.push({ tone: 'warn', icon: 'alert', title: `${payables.overdue.length} overdue bill${payables.overdue.length === 1 ? '' : 's'}`, note: 'Past their due date', amount: payables.overdueAmount, go: ['payables', { status: 'overdue' }] });
+  if (payables?.dueSoon.length) items.push({ icon: 'clock', title: `${payables.dueSoon.length} bill${payables.dueSoon.length === 1 ? '' : 's'} due soon`, note: `Within ${payables.dueSoonDays} days`, amount: payables.dueSoonAmount, go: ['payables', { status: 'open' }] });
+  if (payment.forApproval) items.push({ icon: 'pen', title: `${payment.forApproval} payment request${payment.forApproval === 1 ? '' : 's'} for approval`, note: 'Submitted, awaiting signature', amount: payment.forApprovalAmount, go: ['payment', { status: 'submitted' }] });
+  if (pettyCash.forApproval) items.push({ icon: 'pen', title: `${pettyCash.forApproval} petty cash request${pettyCash.forApproval === 1 ? '' : 's'} for approval`, note: 'Submitted, awaiting signature', amount: pettyCash.forApprovalAmount, go: ['petty_cash', { status: 'submitted' }] });
+  if (payment.count.approved) items.push({ icon: 'send', title: `${payment.count.approved} payment${payment.count.approved === 1 ? '' : 's'} ready to release`, note: 'Approved, not yet released', amount: payment.amount.approved, go: ['payment', { status: 'approved' }] });
+  if (pettyCash.count.approved) items.push({ icon: 'send', title: `${pettyCash.count.approved} cash request${pettyCash.count.approved === 1 ? '' : 's'} ready to disburse`, note: 'Approved, not yet disbursed', amount: pettyCash.amount.approved, go: ['petty_cash', { status: 'approved' }] });
+  const requested = pettyCash.replenishments?.requested?.count || 0;
+  if (pettyCash.seesFund && requested) items.push({ icon: 'fund', title: `${requested} replenishment${requested === 1 ? '' : 's'} requested`, note: 'Petty cash fund', amount: pettyCash.replenishments.requested.amount, go: ['fund'] });
+  return items;
+}
+
 function renderTopbar() {
   const bar = document.querySelector('#topbar');
   if (!bar || !boot) return;
-  bar.innerHTML = `<div>${esc(boot.config.companyName)} &middot; Financial Monitoring</div>
-    ${boot.dashboard.pettyCash.seesFund ? `<div class="balance">Petty cash on hand: ${money(boot.dashboard.pettyCash.balance)}</div>` : ''}`;
+  // A live refresh rebuilds the bar; whatever the user was doing in it carries over.
+  const focusId = bar.contains(document.activeElement) ? document.activeElement.id : '';
+  const caret = focusId === 'global-search' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const openMenus = [...bar.querySelectorAll('.popover:not(.hidden)')].map(menu => menu.id);
+  const item = pageItem(page);
+  const alerts = attention();
+  const urgent = alerts.length;
+  const role = boot.roles.find(r => r.id === auth.user.role)?.label || auth.user.role;
+  const initials = auth.user.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0].toUpperCase()).join('') || '?';
+  const searchValue = bar.querySelector('#global-search')?.value || '';
+  bar.innerHTML = `
+    <button class="icon-btn ghost menu-toggle" id="menu-toggle" aria-label="Open the menu">${icon('menu')}</button>
+    <nav class="crumbs" aria-label="Breadcrumb"><span class="crumb-root">${esc(groupOf(page) || 'Overview')}</span><span class="sep">/</span><strong>${esc(item?.label || 'Dashboard')}</strong></nav>
+    <div class="search pop-wrap" role="search">${icon('search')}
+      <input id="global-search" type="search" placeholder="Search requests and bills" autocomplete="off" aria-label="Search requests and bills" value="${esc(searchValue)}"><kbd>/</kbd>
+      <div class="popover hidden" id="search-results"></div></div>
+    <div class="top-actions">
+      ${boot.dashboard.pettyCash.seesFund ? `<button class="balance-pill" data-go="fund" title="Open the petty cash fund"><span>Petty cash on hand</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></button>` : ''}
+      <div class="pop-wrap"><button class="icon-btn" id="bell" aria-label="${urgent} item${urgent === 1 ? '' : 's'} need attention" aria-haspopup="true">${icon('bell')}${urgent ? `<span class="dot-count">${urgent}</span>` : ''}</button>
+        <div class="popover wide hidden" id="bell-menu"><div class="pop-head">Needs attention</div>
+          ${alerts.length ? alerts.map((alert, index) => `<button class="pop-item ${alert.tone || ''}" data-alert="${index}">${icon(alert.icon)}<span>${esc(alert.title)}<small>${esc(alert.note)}</small></span><span class="pop-amount">${money(alert.amount)}</span></button>`).join('')
+            : '<div class="pop-empty">You are all caught up. Nothing is overdue or waiting.</div>'}</div></div>
+      <div class="pop-wrap"><button class="user-chip" id="profile" aria-haspopup="true"><span class="avatar">${esc(initials)}</span>
+          <span class="user-meta"><strong>${esc(auth.user.fullName)}</strong><span>${esc(role)}</span></span></button>
+        <div class="popover hidden" id="profile-menu"><div class="pop-head">${esc(auth.user.fullName)} &middot; ${esc(role)}</div>
+          ${can('admin') ? `<button class="pop-item" data-go="settings">${icon('settings')}<span>Settings<small>Users, categories, numbering</small></span></button>` : ''}
+          <button class="pop-item" id="change-password">${icon('key')}<span>Change password</span></button>
+          <div class="pop-sep"></div>
+          <button class="pop-item signout" id="sign-out">${icon('logout')}<span>Sign out</span></button></div></div>
+    </div>`;
+  bar.querySelector('#menu-toggle').addEventListener('click', () => document.querySelector('.shell').classList.add('open'));
+  bar.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.go)));
+  bar.querySelectorAll('[data-alert]').forEach(button => button.addEventListener('click', () => setPage(...alerts[Number(button.dataset.alert)].go)));
+  bar.querySelector('#change-password').addEventListener('click', () => { closePopovers(); passwordDialog(); });
+  bar.querySelector('#sign-out').addEventListener('click', signOut);
+  togglePopover(bar.querySelector('#bell'), bar.querySelector('#bell-menu'));
+  togglePopover(bar.querySelector('#profile'), bar.querySelector('#profile-menu'));
+  wireSearch(bar.querySelector('#global-search'), bar.querySelector('#search-results'));
+  openMenus.filter(id => id !== 'search-results').forEach(id => bar.querySelector(`#${id}`)?.classList.remove('hidden'));
+  syncExpanded();
+  if (focusId) {
+    const again = bar.querySelector(`#${focusId}`);
+    again?.focus();
+    if (caret && again) { again.setSelectionRange(...caret); if (openMenus.includes('search-results')) again.dispatchEvent(new Event('input')); }
+  }
 }
 
+const syncExpanded = () => [['#bell', '#bell-menu'], ['#profile', '#profile-menu']].forEach(([button, menu]) =>
+  document.querySelector(button)?.setAttribute('aria-expanded', String(!document.querySelector(menu)?.classList.contains('hidden'))));
+const closePopovers = () => { document.querySelectorAll('.popover').forEach(menu => menu.classList.add('hidden')); syncExpanded(); };
+function togglePopover(button, menu) {
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    const wasHidden = menu.classList.contains('hidden');
+    closePopovers();
+    menu.classList.toggle('hidden', !wasHidden);
+    syncExpanded();
+  });
+  // Tabbing away from a menu closes it, as a click elsewhere does.
+  button.parentElement.addEventListener('focusout', event => {
+    if (event.relatedTarget && !button.parentElement.contains(event.relatedTarget)) { menu.classList.add('hidden'); syncExpanded(); }
+  });
+}
+document.addEventListener('click', event => { if (!event.target.closest('.popover')) closePopovers(); });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { closePopovers(); document.querySelector('.shell')?.classList.remove('open'); }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable || dialog.open;
+  const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (event.key === '/' && plain && !typing && document.querySelector('#global-search')) { event.preventDefault(); document.querySelector('#global-search')?.focus(); }
+});
+
+// One search box for the whole system: payment requests, petty cash requests and, for those who
+// may see them, bills. Results open the record itself.
+function wireSearch(input, results) {
+  let timer = null, seq = 0;
+  const run = async () => {
+    const mine = ++seq;
+    const text = input.value.trim();
+    if (text.length < 2) { results.classList.add('hidden'); return; }
+    let payments, cashes, bills;
+    try {
+      const query = kind => api(`/requests?${new URLSearchParams({ kind, text, limit: '5' })}`);
+      [payments, cashes, bills] = await Promise.all([query('payment'), query('petty_cash'),
+        boot.canSeePayables ? api(`/payables?${new URLSearchParams({ text, limit: '5' })}`) : { rows: [] }]);
+    } catch (error) {
+      if (mine !== seq) return;
+      results.innerHTML = `<div class="pop-empty">The search could not be run: ${esc(error.message)}</div>`;
+      results.classList.remove('hidden');
+      return;
+    }
+    if (mine !== seq || document.activeElement !== input) return;
+    const hits = [
+      ...payments.rows.map(row => ({ kind: 'payment', row, icon: 'payment', title: row.number, note: `${row.requestedBy} · ${row.statusLabel}`, amount: row.total })),
+      ...cashes.rows.map(row => ({ kind: 'petty_cash', row, icon: 'petty_cash', title: row.number, note: `${row.requestedBy} · ${row.statusLabel}`, amount: row.total })),
+      ...bills.rows.map(row => ({ kind: 'payables', row, icon: 'payables', title: `${row.number} · ${row.supplier}`, note: `Due ${row.dueDate} · ${row.statusLabel}`, amount: row.balance })),
+    ];
+    closePopovers();
+    results.innerHTML = hits.length ? `<div class="pop-head">${hits.length} match${hits.length === 1 ? '' : 'es'}</div>${hits.map((hit, index) => `<button class="pop-item" data-hit="${index}">${icon(hit.icon)}<span>${esc(hit.title)}<small>${esc(hit.note)}</small></span><span class="pop-amount">${money(hit.amount)}</span></button>`).join('')}`
+      : `<div class="pop-empty">Nothing matches &ldquo;${esc(text)}&rdquo;.</div>`;
+    results.classList.remove('hidden');
+    results.querySelectorAll('[data-hit]').forEach(button => button.addEventListener('click', () => openHit(hits[Number(button.dataset.hit)])));
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 280); });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { clearTimeout(timer); run(); }
+    if (event.key === 'Escape') { clearTimeout(timer); seq++; }
+  });
+  input.addEventListener('click', event => { event.stopPropagation(); if (input.value.trim().length >= 2) run(); });
+}
+function openHit(hit) {
+  closePopovers();
+  setPage(hit.kind);
+  if (hit.kind === 'payables') views.payables?.detail(hit.row.id);
+  else views.requests?.detail(hit.row.id);
+}
+
+async function signOut() {
+  await api('/logout', {}).catch(() => {});
+  auth = null; boot = null; stream?.close(); stream = null; renderLogin();
+}
+
+const MINI_KEY = 'fm.sidebar.mini';
 function render() {
   if (!auth?.user) { renderLogin(); return; }
   if (!boot) { root.innerHTML = '<div class="loading">Loading&hellip;</div>'; refresh(); return; }
-  root.innerHTML = `<div class="shell">
-    <aside class="sidebar">
+  const mini = localStorage.getItem(MINI_KEY) === '1';
+  root.innerHTML = `<div class="shell${mini ? ' mini' : ''}">
+    <aside class="sidebar" aria-label="Main menu">
       <button class="brand" data-page="overview" title="Go to the dashboard" aria-label="${esc(boot.config.companyName)} - go to the dashboard">
-        <img class="brand-logo" data-logo src="/brand/logo.png" alt="${esc(boot.config.companyName)}"><span>Financial Monitoring</span></button>
-      <nav class="nav" id="nav">${navButtons()}</nav>
-      <div class="sidebar-foot">
-        ${can('admin') ? `<button data-page="settings" class="${page === 'settings' ? 'active' : ''}">Settings</button>` : ''}
-        <button id="change-password">Change password</button><button id="sign-out">Sign out</button></div>
+        <img class="brand-logo" data-logo src="/brand/logo.png" alt="${esc(boot.config.companyName)}"><span class="brand-mark" aria-hidden="true">BS</span><span class="brand-name">Financial Monitoring</span></button>
+      <nav class="nav" id="nav" aria-label="Finance modules">${navButtons()}</nav>
+      <div class="sidebar-foot"><button class="collapse" id="collapse" title="Collapse or expand the menu">${icon('collapse')}<span class="collapse-label">Collapse menu</span></button></div>
     </aside>
-    <main class="main"><div class="topbar" id="topbar"></div><div class="content" id="content"></div></main>
+    <div class="scrim" id="scrim"></div>
+    <main class="main"><header class="topbar" id="topbar"></header><div class="content" id="content"></div></main>
   </div>`;
   hideMissingLogos(root);
-  root.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page)));
-  root.querySelector('#sign-out').addEventListener('click', async () => { await api('/logout', {}); auth = null; boot = null; stream?.close(); stream = null; renderLogin(); });
-  root.querySelector('#change-password').addEventListener('click', passwordDialog);
+  root.querySelectorAll('.sidebar [data-page]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page)));
+  root.querySelector('#scrim').addEventListener('click', () => root.querySelector('.shell').classList.remove('open'));
+  root.querySelector('#collapse').addEventListener('click', () => {
+    const shell = root.querySelector('.shell');
+    shell.classList.toggle('mini');
+    localStorage.setItem(MINI_KEY, shell.classList.contains('mini') ? '1' : '0');
+  });
   renderTopbar();
   renderContent();
   listen();
@@ -151,9 +371,11 @@ function render() {
 function renderContent() {
   const host = document.querySelector('#content');
   if (!host) return;
+  const filters = preset; preset = null;
+  host.classList.toggle('dashboard-content', page === 'overview');
   if (page === 'overview') return renderOverview(host);
-  if (page === 'payables') return (views.payables ||= createPayablesView(context())).render(host);
-  if (page === 'payment' || page === 'petty_cash') return (views.requests ||= createRequestsView(context())).render(host, page);
+  if (page === 'payables') return (views.payables ||= createPayablesView(context())).render(host, filters);
+  if (page === 'payment' || page === 'petty_cash') return (views.requests ||= createRequestsView(context())).render(host, page, filters);
   if (page === 'fund') return (views.fund ||= createPettyCashView(context())).render(host);
   if (page === 'bank') return (views.bank ||= createBankView(context())).render(host);
   if (page === 'accounts') return (views.accounts ||= createAccountsView(context())).render(host);
@@ -170,9 +392,16 @@ function listen() {
   stream.addEventListener('error', () => { stream.close(); stream = null; setTimeout(() => { if (auth?.user) listen(); }, 5000); });
 }
 
-function tile(label, value, note = '') {
-  return `<div class="tile"><strong>${esc(value)}</strong><span>${esc(label)}</span>${note ? `<em>${esc(note)}</em>` : ''}</div>`;
+// Every figure on the dashboard is a way in: a tile names the page it opens and, where it
+// counts requests or bills of one status, the filter that shows exactly those records.
+function tile(label, value, note = '', go = null, urgent = false) {
+  const body = `<strong>${esc(value)}</strong><span>${esc(label)}</span>${note ? `<em>${esc(note)}</em>` : ''}`;
+  if (!go) return `<div class="tile">${body}</div>`;
+  const [target, status] = go;
+  return `<button class="tile${urgent ? ' urgent' : ''}" data-go="${target}"${status !== undefined ? ` data-status="${esc(status)}"` : ''} title="Open these records">${body}</button>`;
 }
+const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+
 // Bills overdue or due within the warning window, most urgent first. Shown only to those who
 // may see the register; for everyone else the panel is simply absent.
 function alertsPanel(payables) {
@@ -180,21 +409,21 @@ function alertsPanel(payables) {
   const rows = [...payables.overdue, ...payables.dueSoon].slice(0, 8);
   const more = payables.alerts - rows.length;
   return `<section class="module alerts">
-    <div class="module-head"><div><h2><span class="card-emoji">⏰</span>Payables</h2>
-      <p class="muted sub-note">${payables.openCount} bill${payables.openCount === 1 ? '' : 's'} open &middot; ${money(payables.paid)} paid to date</p></div>
+    <div class="module-head"><div><h2><span class="card-emoji">${icon('payables')}</span>Payables</h2>
+      <p class="muted sub-note">${plural(payables.openCount, 'bill')} open &middot; ${money(payables.paid)} paid to date</p></div>
       <div class="lead">${money(payables.outstanding)}<small>Outstanding</small></div></div>
     <div class="tiles">
-      ${tile('Overdue', money(payables.overdueAmount), `${payables.overdue.length} bill${payables.overdue.length === 1 ? '' : 's'}`)}
-      ${tile(`Due in the next ${payables.dueSoonDays} days`, money(payables.dueSoonAmount), `${payables.dueSoon.length} bill${payables.dueSoon.length === 1 ? '' : 's'}`)}
-      ${tile('Billed in total', money(payables.total), `${payables.count} bill${payables.count === 1 ? '' : 's'} on file`)}
+      ${tile('Overdue', money(payables.overdueAmount), plural(payables.overdue.length, 'bill'), ['payables', 'overdue'], payables.overdue.length > 0)}
+      ${tile(`Due in the next ${payables.dueSoonDays} days`, money(payables.dueSoonAmount), plural(payables.dueSoon.length, 'bill'), ['payables', 'open'])}
+      ${tile('Billed in total', money(payables.total), `${plural(payables.count, 'bill')} on file`, ['payables', ''])}
     </div>
     ${rows.length ? `<div class="scroll"><table><thead><tr><th>Bill</th><th>Supplier</th><th>Due</th><th class="right">Balance</th></tr></thead><tbody>
       ${rows.map(bill => `<tr class="clickable" data-bill="${bill.id}"><td><span class="ref">${esc(bill.number)}</span></td><td>${esc(bill.supplier)}</td>
-        <td>${esc(bill.dueDate)}${bill.overdue ? `<small class="overdue">${bill.daysOverdue} day${bill.daysOverdue === 1 ? '' : 's'} overdue</small>`
-          : `<small class="due-soon">${bill.daysUntilDue === 0 ? 'Due today' : `Due in ${bill.daysUntilDue} day${bill.daysUntilDue === 1 ? '' : 's'}`}</small>`}</td>
+        <td>${esc(bill.dueDate)}${bill.overdue ? `<small class="overdue">${plural(bill.daysOverdue, 'day')} overdue</small>`
+          : `<small class="due-soon">${bill.daysUntilDue === 0 ? 'Due today' : `Due in ${plural(bill.daysUntilDue, 'day')}`}</small>`}</td>
         <td class="right">${money(bill.balance)}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="empty"><strong>Nothing due</strong>No bill is overdue or due soon.</div>'}
-    <div class="module-foot"><span>${more > 0 ? `${more} more due or overdue &middot; ` : ''}Paid through Payment Requests</span><button class="small" data-open="payables">Open payables</button></div>
+    <div class="module-foot"><span>${more > 0 ? `${more} more due or overdue &middot; ` : ''}Paid through Payment Requests</span><button class="small" data-go="payables">Open payables &rarr;</button></div>
   </section>`;
 }
 
@@ -202,66 +431,120 @@ function alertsPanel(payables) {
 function categoriesPanel(categories) {
   if (!categories?.length) return '';
   const top = Math.max(...categories.map(row => row.amount), 1);
-  return `<section class="module"><div class="module-head"><div><h2><span class="card-emoji">📊</span>Expenses by category</h2>
+  return `<section class="module"><div class="module-head"><div><h2><span class="card-emoji">${icon('reports')}</span>Expenses by category</h2>
       <p class="muted sub-note">Payment and petty cash requests, excluding cancelled and rejected</p></div></div>
     <div class="bars">${categories.map(row => `<div class="bar-row"><span>${esc(row.name)}</span>
       <div class="bar"><i data-share="${(row.amount / top * 100).toFixed(1)}"></i></div><strong>${money(row.amount)}</strong></div>`).join('')}</div>
-    <div class="module-foot"><span>Daily, weekly, monthly and annual figures are in Reports.</span><button class="small" data-open="reports">Open reports</button></div>
+    <div class="module-foot"><span>Daily, weekly, monthly and annual figures are in Reports.</span><button class="small" data-go="reports">Open reports &rarr;</button></div>
   </section>`;
+}
+
+// The four headline figures. The first is the money on hand (or, for those who do not keep
+// the fund, the bills owed); the rest are the work waiting on someone, flagged when urgent.
+function headline({ payment, pettyCash, payables }) {
+  const pending = payment.forApproval + pettyCash.forApproval;
+  const pendingAmount = payment.forApprovalAmount + pettyCash.forApprovalAmount;
+  const ready = payment.count.approved + pettyCash.count.approved;
+  const readyAmount = payment.amount.approved + pettyCash.amount.approved;
+  const card = ({ go, status, mark, iconName, label, value, note, hero = false, urgent = false, flag = '' }) =>
+    `<button class="summary-item${hero ? ' hero' : ''}${urgent ? ' urgent' : ''}" data-go="${go}"${status !== undefined ? ` data-status="${esc(status)}"` : ''}>
+      <span class="summary-mark ${mark}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[iconName]}</svg></span>
+      <div><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>${flag ? `<span class="flag">${esc(flag)}</span>` : ''}</button>`;
+  const first = pettyCash.seesFund
+    ? card({ go: 'fund', mark: '', iconName: 'fund', label: 'Petty cash on hand', value: money(pettyCash.balance), note: pettyCash.fundOpened ? 'Current fund balance' : 'Fund not yet opened', hero: true })
+    : payables
+      ? card({ go: 'payables', status: 'open', mark: '', iconName: 'payables', label: 'Payables outstanding', value: money(payables.outstanding), note: `${plural(payables.openCount, 'bill')} open`, hero: true })
+      : card({ go: 'payment', status: '', mark: '', iconName: 'payment', label: 'Payment requests filed', value: money(payment.totalAmount), note: plural(payment.total, 'request'), hero: true });
+  const approvalTarget = payment.forApproval || !pettyCash.forApproval ? 'payment' : 'petty_cash';
+  const releaseTarget = payment.count.approved || !pettyCash.count.approved ? 'payment' : 'petty_cash';
+  const last = payables
+    ? card({ go: 'payables', status: 'overdue', mark: 'release', iconName: 'alert', label: 'Overdue bills', value: money(payables.overdueAmount), note: payables.overdue.length ? `${plural(payables.overdue.length, 'bill')} past due` : 'Nothing past due', urgent: payables.overdue.length > 0, flag: payables.overdue.length ? 'Urgent' : '' })
+    : card({ go: 'payment', status: 'paid', mark: 'settled', iconName: 'check', label: 'Payments released', value: money(payment.amount.paid), note: plural(payment.count.paid, 'request') });
+  return `<div class="overview-summary" aria-label="Headline figures">${first}
+    ${card({ go: approvalTarget, status: 'submitted', mark: 'signature', iconName: 'pen', label: 'Pending approval', value: plural(pending, 'request'), note: `${money(pendingAmount)} awaiting signature`, flag: pending ? 'Action' : '' })}
+    ${card({ go: releaseTarget, status: 'approved', mark: 'settled', iconName: 'send', label: 'Ready for release', value: plural(ready, 'request'), note: `${money(readyAmount)} approved, not yet paid out` })}
+    ${last}</div>`;
+}
+
+function quickActions() {
+  const items = [];
+  if (can('admin', 'maker')) items.push(['payment', 'New payment request'], ['petty_cash', 'New petty cash request']);
+  if (boot.canWritePayables) items.push(['payables', 'Record a bill']);
+  items.push(['reports', 'Run a report']);
+  return `<div class="quick-actions" aria-label="Quick actions">${items.map(([go, label]) => `<button class="small" data-go="${go}" data-quick="${esc(label)}">${icon(go === 'reports' ? 'reports' : 'plus')}${esc(label)}</button>`).join('')}</div>`;
 }
 
 function renderOverview(host) {
   const { payment, pettyCash, bank, payables, categories } = boot.dashboard;
+  const role = boot.roles.find(r => r.id === auth.user.role)?.label || auth.user.role;
   host.innerHTML = `<div class="page-head dashboard-head"><div><div class="eyebrow">Stronger resources, brighter tomorrow</div><h1>Finance dashboard</h1>
-      <p class="muted">Every request, approval, payment and petty cash movement in one place.</p></div>
+      <p class="muted">Requests, approvals, bills, cash and bank, live from the records.</p></div>
       <div class="hello">
         <img class="hello-mascot" src="/brand/mascot.png" alt="">
         <div class="hello-copy"><strong>Hi, ${esc(auth.user.fullName)}!</strong>
-          <span>${esc(boot.roles.find(role => role.id === auth.user.role)?.label || auth.user.role)} &middot; ${esc(longDate())}</span></div>
+          <span>${esc(role)}</span><span class="hello-date">${esc(longDate())}</span></div>
       </div></div>
+    ${headline(boot.dashboard)}
+    ${quickActions()}
+    <div class="section-heading"><h2>Financial activity</h2><span>Select any figure to open its records</span></div>
     <div class="module-grid">
       <section class="module">
-        <div class="module-head"><div><h2><span class="card-emoji">🧾</span>Payment Requests</h2><p class="muted sub-note">${payment.total} request${payment.total === 1 ? '' : 's'} on file</p></div>
+        <div class="module-head"><div><h2><span class="card-emoji">${icon('payment')}</span>Payment Requests</h2><p class="muted sub-note">${plural(payment.total, 'request')} on file</p></div>
           <div class="lead">${money(payment.totalAmount)}<small>Total filed</small></div></div>
         <div class="tiles">
-          ${tile('Drafts', payment.count.draft, money(payment.amount.draft))}
-          ${tile('For approval', payment.forApproval, money(payment.forApprovalAmount))}
-          ${tile('Approved, for release', payment.count.approved, money(payment.amount.approved))}
-          ${tile('Released', payment.count.paid, money(payment.amount.paid))}
-          ${tile('Cancelled', payment.count.cancelled, money(payment.amount.cancelled))}
-          ${tile('Rejected', payment.count.rejected, money(payment.amount.rejected))}
+          ${tile('Drafts', payment.count.draft, money(payment.amount.draft), ['payment', 'draft'])}
+          ${tile('For approval', payment.forApproval, money(payment.forApprovalAmount), ['payment', 'submitted'])}
+          ${tile('Approved, for release', payment.count.approved, money(payment.amount.approved), ['payment', 'approved'])}
+          ${tile('Released', payment.count.paid, money(payment.amount.paid), ['payment', 'paid'])}
+          ${tile('Cancelled', payment.count.cancelled, money(payment.amount.cancelled), ['payment', 'cancelled'])}
+          ${tile('Rejected', payment.count.rejected, money(payment.amount.rejected), ['payment', 'rejected'])}
         </div>
-        <div class="module-foot"><span>Maker prepares &rarr; signed on paper &rarr; releaser records and releases</span><button class="small" data-open="payment">Open module</button></div>
+        <div class="module-foot"><span>From request to release</span><button class="small" data-go="payment">View payment requests &rarr;</button></div>
       </section>
       <section class="module">
-        <div class="module-head"><div><h2><span class="card-emoji">💰</span>Petty Cash</h2><p class="muted sub-note">${pettyCash.seesFund ? (pettyCash.fundOpened ? 'Fund is open' : 'Fund not yet opened') : 'Your petty cash requests'}</p></div>
+        <div class="module-head"><div><h2><span class="card-emoji">${icon('fund')}</span>Petty Cash</h2><p class="muted sub-note">${pettyCash.seesFund ? (pettyCash.fundOpened ? 'Fund is open' : 'Fund not yet opened') : 'Your petty cash requests'}</p></div>
           ${pettyCash.seesFund ? `<div class="lead">${money(pettyCash.balance)}<small>Current balance</small></div>` : ''}</div>
         <div class="tiles">
-          ${tile('Drafts', pettyCash.count.draft, money(pettyCash.amount.draft))}
-          ${tile('For approval', pettyCash.forApproval, money(pettyCash.forApprovalAmount))}
-          ${tile('Approved, for disbursement', pettyCash.count.approved, money(pettyCash.amount.approved))}
-          ${tile('Disbursed', pettyCash.count.disbursed, money(pettyCash.amount.disbursed))}
-          ${tile('Cancelled', pettyCash.count.cancelled, money(pettyCash.amount.cancelled))}
-          ${pettyCash.seesFund ? tile('Replenishments funded', pettyCash.replenishments.funded?.count || 0, money(pettyCash.replenishments.funded?.amount || 0)) : tile('Rejected', pettyCash.count.rejected, money(pettyCash.amount.rejected))}
+          ${tile('Drafts', pettyCash.count.draft, money(pettyCash.amount.draft), ['petty_cash', 'draft'])}
+          ${tile('For approval', pettyCash.forApproval, money(pettyCash.forApprovalAmount), ['petty_cash', 'submitted'])}
+          ${tile('Approved, for disbursement', pettyCash.count.approved, money(pettyCash.amount.approved), ['petty_cash', 'approved'])}
+          ${tile('Disbursed', pettyCash.count.disbursed, money(pettyCash.amount.disbursed), ['petty_cash', 'disbursed'])}
+          ${tile('Cancelled', pettyCash.count.cancelled, money(pettyCash.amount.cancelled), ['petty_cash', 'cancelled'])}
+          ${pettyCash.seesFund ? tile('Replenishments funded', pettyCash.replenishments.funded?.count || 0, money(pettyCash.replenishments.funded?.amount || 0), ['fund']) : tile('Rejected', pettyCash.count.rejected, money(pettyCash.amount.rejected), ['petty_cash', 'rejected'])}
         </div>
-        <div class="module-foot"><span>Maker prepares &rarr; signed on paper &rarr; releaser records and disburses</span>
-          <span><button class="small" data-open="petty_cash">Requests</button>${pettyCash.seesFund ? ' <button class="small" data-open="fund">Fund &amp; ledger</button>' : ''}</span></div>
+        <div class="module-foot"><span>Cash requests and disbursements</span>
+          <span><button class="small" data-go="petty_cash">Requests</button>${pettyCash.seesFund ? '<button class="small" data-go="fund">Fund &amp; ledger</button>' : ''}</span></div>
       </section>
     </div>
     ${alertsPanel(payables)}
     ${categoriesPanel(categories)}
     ${bank ? `<section class="module">
-      <div class="module-head"><div><h2><span class="card-emoji">🏦</span>Bank Records</h2><p class="muted sub-note">${bank.entries} passbook entr${bank.entries === 1 ? 'y' : 'ies'} encoded</p></div>
+      <div class="module-head"><div><h2><span class="card-emoji">${icon('bank')}</span>Bank Records</h2><p class="muted sub-note">${bank.entries} passbook entr${bank.entries === 1 ? 'y' : 'ies'} encoded</p></div>
         ${bank.balances.length === 1 ? `<div class="lead">${cash(bank.balances[0].balance, bank.balances[0].symbol, bank.balances[0].decimals)}<small>${esc(bank.balances[0].currency)} balance</small></div>` : ''}</div>
       <div class="tiles">
-        ${bank.balances.length ? bank.balances.slice(0, 4).map(item => tile(item.account, cash(item.balance, item.symbol, item.decimals), `${item.currency} · as of ${item.asOf}`)).join('')
-          : tile('Accounts opened', 0, 'enter a beginning balance to start')}
-        ${bank.balances.length > 4 ? tile('Other accounts', bank.balances.length - 4, 'see Bank Records') : ''}
+        ${bank.balances.length ? bank.balances.slice(0, 4).map(item => tile(item.account, cash(item.balance, item.symbol, item.decimals), `${item.currency} · as of ${item.asOf}`, ['bank'])).join('')
+          : tile('Accounts opened', 0, 'enter a beginning balance to start', ['bank'])}
+        ${bank.balances.length > 4 ? tile('Other accounts', bank.balances.length - 4, 'see Bank Records', ['bank']) : ''}
       </div>
       <div class="module-foot"><span>Transactions copied from the official passbook, every correction tracked</span>
-        <button class="small" data-open="bank">Open module</button></div>
+        <button class="small" data-go="bank">Open bank records &rarr;</button></div>
     </section>` : ''}`;
-  host.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.open)));
+  host.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => {
+    const status = button.dataset.status;
+    setPage(button.dataset.go, status !== undefined ? { status } : null);
+    // A quick action lands on its page with the new-record form already open.
+    // The list loads first, so this waits (up to about three seconds) for its New button.
+    if (button.dataset.quick && button.dataset.go !== 'reports') {
+      let tries = 0;
+      const target = button.dataset.go;
+      const open = () => {
+        if (page !== target) return; // the user has gone elsewhere
+        const create = document.querySelector('#content #new');
+        if (create) create.click(); else if (++tries < 30) setTimeout(open, 100);
+      };
+      setTimeout(open, 100);
+    }
+  }));
   // Set through the CSSOM: the security policy refuses inline style attributes.
   host.querySelectorAll('[data-share]').forEach(bar => { bar.style.width = `${Math.min(Number(bar.dataset.share) || 0, 100)}%`; });
   host.querySelectorAll('[data-bill]').forEach(row => row.addEventListener('click', () => {
@@ -506,6 +789,43 @@ function renderReset(token) {
     } catch (error) { problem.innerHTML = `<div class="notice stop">${esc(error.message)}</div>`; }
   });
 }
+
+// ---------------------------------------------------------------- sortable tables
+// Any record table (not a form's line table) sorts by a column when its header is selected:
+// amounts as numbers, everything else as text. Sorting moves the existing rows, so their
+// click handlers come with them; it changes only the order on screen, never the records.
+const sortValue = cell => {
+  const text = cell.textContent.trim();
+  // Any leading currency symbol or code is dropped, so ₱, $ and "USD 1,200.00" all sort as numbers.
+  const amount = text.replace(/^[^\d(-]+/, '').replace(/[,\s]/g, '').replace(/^\((.*)\)$/, '-$1');
+  return /^-?\d+(\.\d+)?$/.test(amount) ? Number(amount) : text.toLowerCase();
+};
+function sortable(scope) {
+  scope.querySelectorAll('table:not(.line-table):not([data-sortable]):not([data-nosort])').forEach(table => {
+    const body = table.tBodies[0];
+    if (!body || body.rows.length < 2 || body.querySelector('input, select, textarea, [colspan]') || table.tHead?.querySelector('[colspan]')) return;
+    table.dataset.sortable = '1';
+    [...(table.tHead?.rows[0]?.cells || [])].forEach((th, column) => {
+      if (!th.textContent.trim()) return;
+      th.classList.add('sortable');
+      th.tabIndex = 0;
+      const sort = () => {
+        const ascending = !th.classList.contains('sorted-asc');
+        table.tHead.querySelectorAll('th').forEach(other => other.classList.remove('sorted-asc', 'sorted-desc'));
+        th.classList.add(ascending ? 'sorted-asc' : 'sorted-desc');
+        const rows = [...body.rows].sort((a, b) => {
+          const x = sortValue(a.cells[column] || a), y = sortValue(b.cells[column] || b);
+          const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true });
+          return ascending ? order : -order;
+        });
+        body.append(...rows);
+      };
+      th.addEventListener('click', sort);
+      th.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); sort(); } });
+    });
+  });
+}
+new MutationObserver(() => { sortable(root); sortable(dialog); }).observe(document.body, { childList: true, subtree: true });
 
 (async function start() {
   const token = new URLSearchParams(location.search).get('reset');

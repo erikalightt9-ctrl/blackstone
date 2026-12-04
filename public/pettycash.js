@@ -57,7 +57,7 @@ export function createPettyCashView(ctx) {
         <button id="apply">Apply</button><button class="ghost" id="clear">Clear</button>
       </div>
       ${periodStrip(fund.summary)}
-      <div class="scroll">${fund.entries.length ? `<table><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th>Description</th>
+      <div class="scroll">${fund.entries.length ? `<table data-nosort><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th>Description</th>
           <th class="right">Amount in</th><th class="right">Amount out</th><th class="right">Running balance</th><th>Recorded</th></tr></thead><tbody>
         ${fund.entries.map(entry => `<tr><td>${esc(entry.entryDate)}</td><td><span class="ref">${esc(entry.reference)}</span></td>
           <td>${esc(TYPE_LABELS[entry.type] || entry.type)}</td><td>${esc(entry.description)}</td>

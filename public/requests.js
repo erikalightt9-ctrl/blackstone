@@ -18,8 +18,11 @@ export function createRequestsView(ctx) {
     return api(`/requests?${params}`);
   }
 
-  async function render(target, nextKind) {
+  // A preset (from a dashboard figure) replaces the filters, so the list opens on exactly the
+  // records that figure counted.
+  async function render(target, nextKind, preset = null) {
     host = target; kind = nextKind;
+    if (preset) filters = { text: '', status: '', from: '', to: '', categoryId: '', ...preset };
     host.innerHTML = '<div class="loading">Loading requests&hellip;</div>';
     let data;
     try { data = await load(); } catch (error) { fail(error); host.innerHTML = '<div class="empty">Could not load requests.</div>'; return; }
@@ -298,5 +301,5 @@ export function createRequestsView(ctx) {
     } catch (error) { fail(error); }
   }
 
-  return { render };
+  return { render, detail };
 }

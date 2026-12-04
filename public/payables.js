@@ -8,9 +8,9 @@ export function createPayablesView(ctx) {
     ['open', 'Unpaid and partly paid'], ['overdue', 'Overdue'], ['unpaid', 'Unpaid'], ['partial', 'Partially paid'],
     ['paid', 'Paid'], ['void', 'Void'], ['', 'All bills'],
   ];
-  // Payable statuses borrow the request badge colours: owed is amber, part-paid blue,
-  // settled green, void red. An overdue bill is shown red whatever it has had paid on it.
-  const TONE = { unpaid: 'submitted', partial: 'approved', paid: 'paid', void: 'cancelled' };
+  // Owed and part-paid bills are amber (pending), settled green, void grey. An overdue bill is
+  // shown red whatever it has had paid on it.
+  const TONE = { unpaid: 'unpaid', partial: 'partial', paid: 'paid', void: 'cancelled' };
   let filters = { ...EMPTY }, host = null;
 
   const boot = () => ctx.boot;
@@ -19,7 +19,7 @@ export function createPayablesView(ctx) {
   const canFile = () => ['admin', 'maker'].includes(role());
 
   const statusBadge = bill => (bill.overdue
-    ? badge('rejected', `Overdue ${bill.daysOverdue} day${bill.daysOverdue === 1 ? '' : 's'}`)
+    ? badge('overdue', `Overdue ${bill.daysOverdue} day${bill.daysOverdue === 1 ? '' : 's'}`)
     : badge(TONE[bill.status], bill.statusLabel));
   const dueNote = bill => {
     if (bill.daysUntilDue === null || bill.overdue) return '';
@@ -27,8 +27,9 @@ export function createPayablesView(ctx) {
     return bill.daysUntilDue <= (boot().dashboard.payables?.dueSoonDays ?? 7) ? `<small class="due-soon">Due in ${bill.daysUntilDue} day${bill.daysUntilDue === 1 ? '' : 's'}</small>` : '';
   };
 
-  async function render(target) {
+  async function render(target, preset = null) {
     host = target;
+    if (preset) filters = { ...EMPTY, ...preset };
     host.innerHTML = '<div class="loading">Loading bills&hellip;</div>';
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);

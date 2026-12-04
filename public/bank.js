@@ -64,7 +64,7 @@ export function createBankView(ctx) {
     host.querySelectorAll('[data-record]').forEach(row => row.addEventListener('click', () => detail(row.dataset.record, data.accounts)));
   }
 
-  const table = rows => `<table><thead><tr><th>Date</th><th>Check No.</th><th>Particulars</th>
+  const table = rows => `<table data-nosort><thead><tr><th>Date</th><th>Check No.</th><th>Particulars</th>
       <th class="right">Debit</th><th class="right">Credit</th><th class="right">Balance</th></tr></thead><tbody>
     ${rows.map(row => `<tr class="clickable${row.voided ? ' voided' : ''}" data-record="${row.id}">
       <td>${esc(row.entryDate)}</td>
