@@ -102,6 +102,25 @@ CREATE TABLE IF NOT EXISTS bank_records (
   encoded_by TEXT NOT NULL, encoded_at TEXT NOT NULL, updated_by TEXT, updated_at TEXT
 );
 
+-- Accounts Payable. A bill is what the company owes; it is paid down by Payment Requests
+-- filed against it, so its paid amount and balance are worked out from their released
+-- payments rather than typed in. A bill is voided, never deleted.
+CREATE TABLE IF NOT EXISTS payables (
+  id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, supplier TEXT NOT NULL, invoice_number TEXT NOT NULL DEFAULT '',
+  bill_date TEXT NOT NULL, due_date TEXT NOT NULL, category_id TEXT NOT NULL REFERENCES categories(id),
+  description TEXT NOT NULL DEFAULT '', amount_cents INTEGER NOT NULL,
+  created_by_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  voided INTEGER NOT NULL DEFAULT 0, void_reason TEXT NOT NULL DEFAULT '', voided_by TEXT, voided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS payable_due ON payables(due_date);
+CREATE INDEX IF NOT EXISTS payable_category ON payables(category_id);
+
+CREATE TABLE IF NOT EXISTS payable_documents (
+  id TEXT PRIMARY KEY, payable_id TEXT NOT NULL REFERENCES payables(id), name TEXT NOT NULL, mime TEXT NOT NULL,
+  size INTEGER NOT NULL, uploaded_by TEXT NOT NULL, uploaded_at TEXT NOT NULL, content BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payable_document_payable ON payable_documents(payable_id);
+
 CREATE TABLE IF NOT EXISTS audit (
   id TEXT PRIMARY KEY, at TEXT NOT NULL, actor_id TEXT NOT NULL, actor_name TEXT NOT NULL, action TEXT NOT NULL,
   entity_kind TEXT NOT NULL, entity_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '',
@@ -116,6 +135,7 @@ CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger BEGIN SELE
 CREATE TRIGGER IF NOT EXISTS request_no_delete BEFORE DELETE ON requests BEGIN SELECT RAISE(ABORT, 'Financial requests are never deleted. Cancel the request instead.'); END;
 CREATE TRIGGER IF NOT EXISTS payment_no_delete BEFORE DELETE ON payments BEGIN SELECT RAISE(ABORT, 'Payment records cannot be deleted.'); END;
 CREATE TRIGGER IF NOT EXISTS bank_no_delete BEFORE DELETE ON bank_records BEGIN SELECT RAISE(ABORT, 'Bank records are never deleted. Void the entry instead, which keeps it on file.'); END;
+CREATE TRIGGER IF NOT EXISTS payable_no_delete BEFORE DELETE ON payables BEGIN SELECT RAISE(ABORT, 'Bills are never deleted. Void the bill instead, which keeps it on file.'); END;
 CREATE TRIGGER IF NOT EXISTS replenishment_no_delete BEFORE DELETE ON replenishments BEGIN SELECT RAISE(ABORT, 'Replenishment records cannot be deleted.'); END;
 CREATE TRIGGER IF NOT EXISTS lines_insert_locked BEFORE INSERT ON request_lines
   BEGIN SELECT RAISE(ABORT, 'Only a draft request may have its expense lines changed.') WHERE (SELECT status FROM requests WHERE id = NEW.request_id) <> 'draft'; END;
@@ -138,6 +158,11 @@ export class Store {
     // Unique, but only among addresses that are actually set: accounts predating this column
     // have an empty one and must not collide with each other.
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS user_email ON users(email) WHERE email <> ''");
+    // A Payment Request may be filed against a bill. Added to an existing database too, and
+    // nullable, because most requests settle nothing on the payables register.
+    const requestColumns = new Set(this.db.prepare('PRAGMA table_info(requests)').all().map(column => column.name));
+    if (!requestColumns.has('payable_id')) this.db.exec('ALTER TABLE requests ADD COLUMN payable_id TEXT REFERENCES payables(id)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS request_payable ON requests(payable_id) WHERE payable_id IS NOT NULL');
 
     const insertConfig = this.db.prepare('INSERT OR IGNORE INTO config(key, value) VALUES(?, ?)');
     for (const [key, value] of Object.entries(DEFAULT_CONFIG)) insertConfig.run(key, JSON.stringify(value));

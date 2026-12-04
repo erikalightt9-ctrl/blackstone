@@ -47,6 +47,32 @@ export function ledger(store, { from = '', to = '', type = '', limit = 500, offs
   };
 }
 
+// The fund over a period, as a custodian reconciles it: what was in the box at the start,
+// what was put in, what was spent, and what is left. Worked out by entry date, so an entry
+// recorded late still lands in the period it belongs to. Returns and adjustments are kept
+// apart from replenishments and expenses so the four headline figures are what they say,
+// and the ending balance always equals beginning + every inflow - every outflow.
+const FUNDING_TYPES = ['opening', 'replenishment'];
+export function periodSummary(store, { from = '', to = '' } = {}) {
+  const sums = (where, params) => store.get(`SELECT
+      COALESCE(SUM(CASE WHEN type IN ('opening', 'replenishment') THEN in_cents ELSE 0 END), 0) AS funded,
+      COALESCE(SUM(CASE WHEN type NOT IN ('opening', 'replenishment') THEN in_cents ELSE 0 END), 0) AS other_in,
+      COALESCE(SUM(CASE WHEN type = 'disbursement' THEN out_cents ELSE 0 END), 0) AS spent,
+      COALESCE(SUM(CASE WHEN type <> 'disbursement' THEN out_cents ELSE 0 END), 0) AS other_out,
+      COALESCE(SUM(in_cents - out_cents), 0) AS net
+    FROM ledger WHERE ${where}`, ...params);
+  const beginning = from ? sums('entry_date < ?', [from]).net : 0;
+  const where = ['1 = 1'], params = [];
+  if (from) { where.push('entry_date >= ?'); params.push(from); }
+  if (to) { where.push('entry_date <= ?'); params.push(to); }
+  const period = sums(where.join(' AND '), params);
+  return {
+    from, to, fundingTypes: FUNDING_TYPES,
+    beginning: toPeso(beginning), replenishments: toPeso(period.funded), expenses: toPeso(period.spent),
+    otherIn: toPeso(period.other_in), otherOut: toPeso(period.other_out), ending: toPeso(beginning + period.net),
+  };
+}
+
 export function setOpeningBalance(store, actor, input) {
   permit(actor, ['admin']);
   const value = replenishmentSchema.parse(input);

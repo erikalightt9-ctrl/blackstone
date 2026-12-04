@@ -35,6 +35,8 @@ export const requestSchema = z.object({
   payee: optionalText(160),
   purpose: optionalText(2000),
   finalApprover: text(120),
+  // The bill on the payables register this request pays, if any.
+  payableId: z.union([uuid, z.literal('')]).default(''),
   lines: z.array(lineSchema).max(100).default([]),
 }).strict();
 
@@ -179,6 +181,8 @@ export const configSchema = z.object({
   paymentNumberFormat: z.string().trim().max(60).optional(),
   pettyCashNumberFormat: z.string().trim().max(60).optional(),
   replenishmentNumberFormat: z.string().trim().max(60).optional(),
+  payableNumberFormat: z.string().trim().max(60).optional(),
+  dueSoonDays: z.number().int().min(0).max(365).optional(),
   finalApprovers: z.array(text(120)).min(1).max(20).optional(),
   defaultFinalApprover: text(120).optional(),
   currencySymbol: z.string().trim().min(1).max(4).optional(),
@@ -209,7 +213,38 @@ export const searchSchema = z.object({
   minAmount: peso.optional(),
   maxAmount: peso.optional(),
   text: z.string().trim().max(160).optional(),
+  // How a report buckets dates: one row per day, ISO week, month or year.
+  period: z.enum(['day', 'week', 'month', 'year']).optional(),
   limit: z.number().int().min(1).max(500).default(100),
+  offset: z.number().int().min(0).max(100000).default(0),
+}).strict();
+
+// ---------------------------------------------------------------- accounts payable
+export const PAYABLE_STATUSES = ['unpaid', 'partial', 'paid', 'void'];
+export const PAYABLE_FILTERS = [...PAYABLE_STATUSES, 'open', 'overdue'];
+
+export const payableSchema = z.object({
+  supplier: z.string().trim().min(1, 'Enter the supplier or biller').max(160),
+  invoiceNumber: optionalText(80),
+  billDate: isoDate,
+  dueDate: isoDate,
+  categoryId: uuid,
+  description: optionalText(2000),
+  amount: positivePeso,
+}).strict().refine(v => v.dueDate >= v.billDate, { message: 'The due date cannot be before the bill date', path: ['dueDate'] });
+
+export const payableVoidSchema = z.object({ reason: text(2000).refine(v => v.length >= 5, 'Give a reason of at least five characters') }).strict();
+
+export const payableListSchema = z.object({
+  status: z.enum(PAYABLE_FILTERS, { message: 'Unknown payable status' }).optional(),
+  supplier: z.string().trim().max(160).optional(),
+  categoryId: uuid.optional(),
+  dueFrom: optionalDate,
+  dueTo: optionalDate,
+  from: optionalDate,
+  to: optionalDate,
+  text: z.string().trim().max(160).optional(),
+  limit: z.number().int().min(1).max(500).default(200),
   offset: z.number().int().min(0).max(100000).default(0),
 }).strict();
 

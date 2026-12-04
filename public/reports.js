@@ -2,7 +2,9 @@
 // same shape downloads as CSV, so adding a report needs no change here.
 export function createReportsView(ctx) {
   const { api, esc, money, fail } = ctx;
-  let host = null, current = 'payment-register', filters = { from: '', to: '', kind: '', status: '', categoryId: '', requester: '' };
+  let host = null, current = 'payment-register', filters = { from: '', to: '', kind: '', status: '', categoryId: '', requester: '', period: 'month' };
+  const TOTAL_LABELS = { count: 'Rows', asOf: 'As of', beginning: 'Beginning balance', replenishments: 'Replenishments', expenses: 'Expenses', otherIn: 'Returns and adjustments in', otherOut: 'Adjustments out', ending: 'Ending balance', in: 'Total in', out: 'Total out' };
+  const PERIODS = [['day', 'Daily'], ['week', 'Weekly'], ['month', 'Monthly'], ['year', 'Annual']];
 
   const boot = () => ctx.boot;
 
@@ -14,28 +16,43 @@ export function createReportsView(ctx) {
       <section class="panel">
         <div class="toolbar">
           <label>Report<select id="report">${boot().reports.map(report => `<option value="${report.id}"${report.id === current ? ' selected' : ''}>${esc(report.title)}</option>`).join('')}</select></label>
-          <label>Module<select id="f-kind"><option value="">Both modules</option>
+          <label data-requests-only>Module<select id="f-kind"><option value="">Both modules</option>
             ${boot().kinds.map(item => `<option value="${item.id}"${filters.kind === item.id ? ' selected' : ''}>${esc(item.label)}</option>`).join('')}</select></label>
-          <label>Status<select id="f-status"><option value="">All statuses</option>
+          <label data-requests-only>Status<select id="f-status"><option value="">All statuses</option>
             ${boot().statuses.map(status => `<option value="${status.id}"${filters.status === status.id ? ' selected' : ''}>${esc(status.label)}</option>`).join('')}</select></label>
-          <label>Requester<input id="f-requester" value="${esc(filters.requester)}"></label>
+          <label data-requests-only>Requester<input id="f-requester" value="${esc(filters.requester)}"></label>
+          <label class="${current === 'by-period' ? '' : 'hidden'}" id="period-field">Period<select id="f-period">
+            ${PERIODS.map(([id, label]) => `<option value="${id}"${filters.period === id ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
           <label>From<input type="date" id="f-from" value="${esc(filters.from)}"></label>
           <label>To<input type="date" id="f-to" value="${esc(filters.to)}"></label>
           <button id="run">Run report</button>
         </div>
         <div id="result"><div class="loading">Running the report&hellip;</div></div>
       </section>`;
-    host.querySelector('#report').addEventListener('change', event => { current = event.target.value; run(); });
+    host.querySelector('#report').addEventListener('change', event => {
+      current = event.target.value;
+      host.querySelector('#period-field').classList.toggle('hidden', current !== 'by-period');
+      showFilters();
+      run();
+    });
     host.querySelector('#run').addEventListener('click', run);
+    showFilters();
     host.querySelector('#print').addEventListener('click', () => window.print());
     host.querySelector('#export').addEventListener('click', () => window.open(`/api/reports/${current}.csv?${params()}`, '_blank', 'noopener'));
     run();
   }
 
+  // The payables reports filter bills, not requests: the request-only filters are hidden
+  // for them rather than offered and quietly ignored.
+  const isPayables = () => current.startsWith('payables-');
+  function showFilters() {
+    host.querySelectorAll('[data-requests-only]').forEach(label => label.classList.toggle('hidden', isPayables()));
+  }
   function params() {
     for (const key of Object.keys(filters)) filters[key] = host.querySelector(`#f-${key}`)?.value || '';
     const search = new URLSearchParams();
-    for (const [key, value] of Object.entries(filters)) if (value) search.set(key, value);
+    const skip = new Set([...(current === 'by-period' ? [] : ['period']), ...(isPayables() ? ['kind', 'status', 'requester'] : [])]);
+    for (const [key, value] of Object.entries(filters)) if (value && !skip.has(key)) search.set(key, value);
     return search;
   }
 
@@ -47,7 +64,7 @@ export function createReportsView(ctx) {
     const cell = (row, column) => (column.money ? money(row[column.key]) : esc(row[column.key] ?? ''));
     result.innerHTML = `<div class="panel-head"><div><h2>${esc(report.title)}</h2>
         <p>${report.rows.length} row${report.rows.length === 1 ? '' : 's'} &middot; generated ${esc(new Date(report.generatedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))}</p></div>
-        <div>${Object.entries(report.totals).map(([key, value]) => `<span class="badge">${esc(key)}: ${typeof value === 'number' && key !== 'count' ? money(value) : esc(value)}</span>`).join(' ')}</div></div>
+        <div>${Object.entries(report.totals).map(([key, value]) => `<span class="badge">${esc(TOTAL_LABELS[key] || report.columns.find(column => column.key === key)?.label || key)}: ${typeof value === 'number' && key !== 'count' ? money(value) : esc(value)}</span>`).join(' ')}</div></div>
       <div class="scroll">${report.rows.length ? `<table><thead><tr>${report.columns.map(column => `<th class="${column.money ? 'right' : ''}">${esc(column.label)}</th>`).join('')}</tr></thead>
         <tbody>${report.rows.map(row => `<tr>${report.columns.map(column => `<td class="${column.money ? 'right' : ''}">${cell(row, column)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
       : '<div class="empty"><strong>Nothing to report</strong>No transactions match the filters you selected.</div>'}</div>`;

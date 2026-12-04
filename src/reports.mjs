@@ -1,10 +1,11 @@
-import { searchSchema } from './schema.mjs';
+import { searchSchema, PAYABLE_FILTERS } from './schema.mjs';
 import { toPeso } from './money.mjs';
 import { STATUS_LABELS, KIND_LABELS } from './workflow.mjs';
 import { clauses } from './search.mjs';
-import { ledger } from './pettycash.mjs';
+import { ledger, periodSummary } from './pettycash.mjs';
 import { AppError, permit } from './errors.mjs';
-import { PETTY_CASH_FUND_ROLES } from './defaults.mjs';
+import { PETTY_CASH_FUND_ROLES, PAYABLE_READ_ROLES } from './defaults.mjs';
+import { matchingPayables, PAYABLE_STATUS_LABELS } from './payables.mjs';
 
 // Reports are returned as { title, columns, rows, totals } so one table renderer and one CSV
 // writer serve every report, and a new report never needs new UI.
@@ -39,10 +40,10 @@ function register(store, actor, kind, input) {
   })), { amount: money(rows.reduce((sum, r) => sum + r.total_cents, 0)), count: rows.length });
 }
 
-function grouped(store, actor, input, { id, title, select, group, label, join = '', amount = 'r.total_cents' }) {
+function grouped(store, actor, input, { id, title, select, group, label, join = '', amount = 'r.total_cents', order = 'amount DESC' }) {
   const { sql, params } = scope(store, actor, input);
   const rows = store.all(`SELECT ${select} AS bucket, COUNT(DISTINCT r.id) AS n, COALESCE(SUM(${amount}), 0) AS amount
-    FROM requests r ${join} WHERE ${sql} AND ${REAL_EXPENSE} GROUP BY ${group} ORDER BY amount DESC`, ...params);
+    FROM requests r ${join} WHERE ${sql} AND ${REAL_EXPENSE} GROUP BY ${group} ORDER BY ${order}`, ...params);
   const total = rows.reduce((sum, row) => sum + row.amount, 0);
   return report(id, title, [
     { key: 'bucket', label }, { key: 'count', label: 'Requests' }, { key: 'amount', label: 'Amount', money: true }, { key: 'share', label: 'Share' },
@@ -62,7 +63,7 @@ export const REPORTS = {
       { key: 'description', label: 'Description' }, { key: 'in', label: 'Amount In', money: true }, { key: 'out', label: 'Amount Out', money: true },
       { key: 'balance', label: 'Running Balance', money: true }, { key: 'actor', label: 'Recorded By' }, { key: 'at', label: 'Date and Time Recorded' },
     ], entries.slice().reverse().map(e => ({ ...e, type: e.type.replace(/^./, c => c.toUpperCase()) })),
-    { balance, in: entries.reduce((sum, e) => sum + e.in, 0), out: entries.reduce((sum, e) => sum + e.out, 0) });
+    { balance, in: entries.reduce((sum, e) => sum + e.in, 0), out: entries.reduce((sum, e) => sum + e.out, 0), ...periodTotals(periodSummary(store, { from: query.from, to: query.to })) });
   },
 
   'by-category': (store, actor, input) => grouped(store, actor, input, {
@@ -70,6 +71,13 @@ export const REPORTS = {
     select: 'c.name', group: 'c.id', amount: 'l.amount_cents',
     join: 'JOIN request_lines l ON l.request_id = r.id JOIN categories c ON c.id = l.category_id',
   }),
+  'by-period': (store, actor, input) => {
+    const period = searchSchema.parse(input).period || 'day';
+    return grouped(store, actor, input, {
+      id: 'by-period', title: 'Expenses by Period', label: PERIOD_LABELS[period],
+      select: PERIOD_BUCKETS[period], group: 'bucket', order: 'bucket',
+    });
+  },
   'by-date': (store, actor, input) => grouped(store, actor, input, {
     id: 'by-date', title: 'Expenses by Date', label: 'Date', select: 'r.date_requested', group: 'r.date_requested',
   }),
@@ -102,6 +110,42 @@ export const REPORTS = {
     })), { amount: money(rows.reduce((sum, r) => sum + r.total_cents, 0)), count: rows.length });
   },
 
+  'payables-register': (store, actor, input) => {
+    const { rows } = payableReportRows(store, actor, input);
+    return report('payables-register', 'Payables Register', [
+      { key: 'number', label: 'Reference No.' }, { key: 'supplier', label: 'Supplier' }, { key: 'invoiceNumber', label: 'Invoice No.' },
+      { key: 'category', label: 'Category' }, { key: 'billDate', label: 'Bill Date' }, { key: 'dueDate', label: 'Due Date' },
+      { key: 'status', label: 'Status' }, { key: 'amount', label: 'Amount', money: true }, { key: 'paid', label: 'Paid', money: true },
+      { key: 'balance', label: 'Balance', money: true },
+    ], rows.map(r => ({
+      number: r.number, supplier: r.supplier, invoiceNumber: r.invoice_number, category: r.category_name,
+      billDate: r.bill_date, dueDate: r.due_date, status: PAYABLE_STATUS_LABELS[r.status],
+      amount: money(r.amount_cents), paid: money(r.paid_cents), balance: money(r.status === 'void' ? 0 : r.balance_cents),
+    })), {
+      amount: money(live(rows).reduce((sum, r) => sum + r.amount_cents, 0)), paid: money(live(rows).reduce((sum, r) => sum + r.paid_cents, 0)),
+      balance: money(live(rows).reduce((sum, r) => sum + r.balance_cents, 0)), count: rows.length,
+    });
+  },
+
+  'payables-aging': (store, actor, input) => {
+    const { rows, today } = payableReportRows(store, actor, { ...input, status: 'open' });
+    const lines = rows.map(r => {
+      const late = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${r.due_date}T00:00:00Z`)) / 86_400_000);
+      const line = { number: r.number, supplier: r.supplier, dueDate: r.due_date, daysOverdue: Math.max(late, 0), current: 0, d1to30: 0, d31to60: 0, d61to90: 0, over90: 0, balance: money(r.balance_cents) };
+      return { ...line, [AGE_BUCKETS.find(([, limit]) => late <= limit)[0]]: money(r.balance_cents) };
+    });
+    const total = key => money(lines.reduce((sum, line) => sum + toCentavosSafe(line[key]), 0));
+    return report('payables-aging', 'Payables Ageing', [
+      { key: 'number', label: 'Reference No.' }, { key: 'supplier', label: 'Supplier' }, { key: 'dueDate', label: 'Due Date' },
+      { key: 'daysOverdue', label: 'Days Overdue' }, { key: 'current', label: 'Not Yet Due', money: true }, { key: 'd1to30', label: '1-30 Days', money: true },
+      { key: 'd31to60', label: '31-60 Days', money: true }, { key: 'd61to90', label: '61-90 Days', money: true }, { key: 'over90', label: 'Over 90 Days', money: true },
+      { key: 'balance', label: 'Balance', money: true },
+    ], lines, {
+      current: total('current'), d1to30: total('d1to30'), d31to60: total('d31to60'), d61to90: total('d61to90'), over90: total('over90'),
+      balance: total('balance'), count: lines.length, asOf: today,
+    });
+  },
+
   replenishments: (store, actor, input) => {
     const { query } = scope(store, actor, input);
     const where = [], params = [];
@@ -120,12 +164,42 @@ export const REPORTS = {
   },
 };
 
+// Date buckets for the period report. Weeks are Monday-first, numbered as SQLite's %W does.
+const PERIOD_BUCKETS = {
+  day: 'r.date_requested', week: "strftime('%Y-W%W', r.date_requested)",
+  month: 'substr(r.date_requested, 1, 7)', year: 'substr(r.date_requested, 1, 4)',
+};
+const PERIOD_LABELS = { day: 'Date', week: 'Week (Monday to Sunday, W00 = days before the first Monday)', month: 'Month', year: 'Year' };
+
+const periodTotals = summary => ({
+  beginning: summary.beginning, replenishments: summary.replenishments, expenses: summary.expenses,
+  otherIn: summary.otherIn, otherOut: summary.otherOut, ending: summary.ending,
+});
+
+// Each bucket is the most days late a bill may be to fall in it; not yet due is zero or less.
+const AGE_BUCKETS = [['current', 0], ['d1to30', 30], ['d31to60', 60], ['d61to90', 90], ['over90', Infinity]];
+const toCentavosSafe = pesos => Math.round(Number(pesos || 0) * 100);
+const live = rows => rows.filter(r => r.status !== 'void');
+
+// The report filters are the request search's; the ones that mean something for a bill are
+// carried across. "payee" is the supplier, and the date range is the bill date.
+function payableReportRows(store, actor, input) {
+  // A request status from the shared Reports filter means nothing for a bill, so only the
+  // payable statuses are passed on.
+  const status = PAYABLE_FILTERS.includes(input.status) ? input.status : undefined;
+  const pick = { status, categoryId: input.categoryId, supplier: input.payee, text: input.text, from: input.from, to: input.to };
+  return matchingPayables(store, actor, Object.fromEntries(Object.entries(pick).filter(([, value]) => value)));
+}
+
 export const REPORT_LIST = [
   { id: 'payment-register', title: 'Payment Request Register' },
   { id: 'petty-cash-register', title: 'Petty Cash Register' },
   { id: 'petty-cash-ledger', title: 'Petty Cash Ledger' },
   { id: 'by-category', title: 'Expenses by Accounting Category' },
+  { id: 'by-period', title: 'Expenses by Period' },
   { id: 'by-date', title: 'Expenses by Date' },
+  { id: 'payables-register', title: 'Payables Register' },
+  { id: 'payables-aging', title: 'Payables Ageing' },
   { id: 'by-requester', title: 'Expenses by Requester' },
   { id: 'paid-vs-pending', title: 'Paid vs. Pending Requests' },
   { id: 'cancelled', title: 'Cancelled and Rejected Transactions' },
@@ -135,7 +209,10 @@ export const REPORT_LIST = [
 // Two reports expose the fund itself - its balance, its movements and its funding - so they
 // carry the same restriction as the fund pages. Without this a maker could read through
 // Reports exactly what the dashboard withholds.
-const REPORT_ROLES = { 'petty-cash-ledger': PETTY_CASH_FUND_ROLES, replenishments: PETTY_CASH_FUND_ROLES };
+const REPORT_ROLES = {
+  'petty-cash-ledger': PETTY_CASH_FUND_ROLES, replenishments: PETTY_CASH_FUND_ROLES,
+  'payables-register': PAYABLE_READ_ROLES, 'payables-aging': PAYABLE_READ_ROLES,
+};
 export const reportsFor = actor => REPORT_LIST.filter(report => !REPORT_ROLES[report.id] || REPORT_ROLES[report.id].includes(actor.role));
 
 export function runReport(store, actor, id, input = {}) {

@@ -253,3 +253,18 @@ tr.voided td small { text-decoration: none; }
 .module-head p, .module-head .muted, .module-head .sub-note { color: rgba(255, 255, 255, .85); }
 .module-head .lead { color: #fff; }
 .module-head .lead small { color: rgba(255, 255, 255, .78); }
+
+/* ---------------------------------------------------------------- payables and alerts */
+.nav-count { margin-left: auto; min-width: 20px; padding: 2px 7px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 11px; font-weight: 700; text-align: center; }
+small.due-soon { display: block; color: var(--warn); font-weight: 600; }
+small.overdue { display: block; color: var(--stop); font-weight: 600; }
+.module.alerts .scroll { border-top: 1px solid var(--line); }
+.bars { padding: 14px 20px; display: grid; gap: 9px; }
+.bar-row { display: grid; grid-template-columns: minmax(120px, 220px) 1fr auto; align-items: center; gap: 12px; font-size: 12.5px; }
+.bar-row strong { font-variant-numeric: tabular-nums; }
+.bar { height: 10px; background: #f0efec; border-radius: 999px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--brand); border-radius: 999px; }
+.period-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-top: 1px solid var(--line); }
+.period-summary div { padding: 12px 20px; border-right: 1px solid var(--line); }
+.period-summary dt { font-size: 11px; color: var(--muted); }
+.period-summary dd { margin: 4px 0 0; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }

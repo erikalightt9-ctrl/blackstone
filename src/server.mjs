@@ -9,15 +9,16 @@ import { loadEnvFile } from './env.mjs';
 import { Store } from './store.mjs';
 import { AppError, permit } from './errors.mjs';
 import { loginSchema, passwordSchema, configSchema, cancelSchema, zodMessage } from './schema.mjs';
-import { DEFAULT_CONFIG, ROLES, ROLE_LABELS, PAYMENT_METHODS, ACCOUNTING_COPY_ROLES, BANK_TRANSACTION_TYPES, PETTY_CASH_FUND_ROLES, BANK_RECORD_ROLES } from './defaults.mjs';
+import { DEFAULT_CONFIG, ROLES, ROLE_LABELS, PAYMENT_METHODS, ACCOUNTING_COPY_ROLES, BANK_TRANSACTION_TYPES, PETTY_CASH_FUND_ROLES, BANK_RECORD_ROLES, PAYABLE_READ_ROLES, PAYABLE_WRITE_ROLES, PAYABLE_VOID_ROLES } from './defaults.mjs';
 import { addUser, login, session, logout, changePassword, setDisabled, listUsers, checkLimit, updateUser, requestPasswordReset, sendPasswordReset, redeemPasswordReset, mailConfigured, SESSION_COOKIE } from './auth.mjs';
 import { listCategories, createCategory, updateCategory } from './categories.mjs';
 import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest, getRequest, addComment } from './requests.mjs';
 import { releasePayment } from './payments.mjs';
-import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, createReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
+import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, periodSummary, createReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
 import { listRequests, dashboard } from './search.mjs';
 import { runReport, toCsv, reportsFor } from './reports.mjs';
 import { uploadDocument, getDocument } from './documents.mjs';
+import { createPayable, updatePayable, voidPayable, getPayable, listPayables, uploadPayableDocument, getPayableDocument, PAYABLE_STATUS_LABELS } from './payables.mjs';
 import { requestPdf } from './pdf.mjs';
 import { listBankRecords, getBankRecord, createBankRecord, updateBankRecord, voidBankRecord, openBankAccount, ensureBankOpenings } from './bank.mjs';
 import { bankImportTemplate, previewBankImport, commitBankImport } from './bank-import.mjs';
@@ -31,7 +32,7 @@ import { loadLogo } from './brand.mjs';
 import { STATUSES, STATUS_LABELS, KIND_LABELS } from './workflow.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
-const STATIC = { '/': ['index.html', 'text/html'], '/brand/logo.png': ['brand/logo.png', 'image/png'], '/brand/mascot.png': ['brand/mascot.png', 'image/png'], '/app.js': ['app.js', 'text/javascript'], '/requests.js': ['requests.js', 'text/javascript'], '/pettycash.js': ['pettycash.js', 'text/javascript'], '/bank.js': ['bank.js', 'text/javascript'], '/accounts.js': ['accounts.js', 'text/javascript'], '/reports.js': ['reports.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
+const STATIC = { '/': ['index.html', 'text/html'], '/brand/logo.png': ['brand/logo.png', 'image/png'], '/brand/mascot.png': ['brand/mascot.png', 'image/png'], '/app.js': ['app.js', 'text/javascript'], '/requests.js': ['requests.js', 'text/javascript'], '/pettycash.js': ['pettycash.js', 'text/javascript'], '/bank.js': ['bank.js', 'text/javascript'], '/accounts.js': ['accounts.js', 'text/javascript'], '/reports.js': ['reports.js', 'text/javascript'], '/payables.js': ['payables.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
 
 async function readBody(req, maximum = 512_000) {
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new AppError('Use application/json.', 415);
@@ -48,13 +49,27 @@ function constantEqual(a, b) {
   const x = Buffer.from(String(a ?? '')), y = Buffer.from(String(b ?? ''));
   return x.length === y.length && timingSafeEqual(x, y);
 }
+// A date filter is either a real YYYY-MM-DD date or absent; anything else is refused.
+const dateParam = (url, key) => {
+  const value = url.searchParams.get(key) || '';
+  if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new AppError(`"${key}" must be a YYYY-MM-DD date.`);
+  return value;
+};
 const numeric = value => (value === null || value === undefined || value === '' ? undefined : Number(value));
+// The payables list takes its own filters, so a request-search name never leaks into it.
+function payableQuery(url) {
+  const get = key => url.searchParams.get(key) || undefined;
+  return Object.fromEntries(Object.entries({
+    status: get('status'), supplier: get('supplier'), categoryId: get('categoryId'), dueFrom: get('dueFrom'), dueTo: get('dueTo'),
+    from: get('from'), to: get('to'), text: get('text'), limit: numeric(get('limit')), offset: numeric(get('offset')),
+  }).filter(([, value]) => value !== undefined));
+}
 function query(url) {
   const get = key => url.searchParams.get(key) || undefined;
   return Object.fromEntries(Object.entries({
     kind: get('kind'), status: get('status'), number: get('number'), requester: get('requester'), payee: get('payee'),
     categoryId: get('categoryId'), approver: get('approver'), checkNumber: get('checkNumber'), paymentStatus: get('paymentStatus'),
-    from: get('from'), to: get('to'), text: get('text'),
+    from: get('from'), to: get('to'), text: get('text'), period: get('period'),
     minAmount: numeric(get('minAmount')), maxAmount: numeric(get('maxAmount')),
     limit: numeric(get('limit')), offset: numeric(get('offset')),
   }).filter(([, value]) => value !== undefined));
@@ -221,6 +236,10 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
           canEncodeBankRecords: BANK_RECORD_ROLES.includes(actor.role),
           canVoidBankRecords: ['admin', 'approver'].includes(actor.role),
           canManageBankAccounts: BANK_ADMIN_ROLES.includes(actor.role),
+          canSeePayables: PAYABLE_READ_ROLES.includes(actor.role),
+          canWritePayables: PAYABLE_WRITE_ROLES.includes(actor.role),
+          canVoidPayables: PAYABLE_VOID_ROLES.includes(actor.role),
+          payableStatuses: Object.entries(PAYABLE_STATUS_LABELS).map(([id, label]) => ({ id, label })),
           mailConfigured: mailConfigured(),
         });
         return;
@@ -264,9 +283,29 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
         res.end(Buffer.from(document.content)); return;
       }
 
+      if (pathname === '/api/payables') {
+        if (req.method === 'GET') { send(200, listPayables(store, actor, payableQuery(url))); return; }
+        if (req.method === 'POST') { send(201, createPayable(store, actor, await readBody(req))); return; }
+      }
+      const payableRoute = pathname.match(/^\/api\/payables\/([0-9a-f-]{36})(?:\/(void|documents))?$/);
+      if (payableRoute) {
+        const [, id, segment] = payableRoute;
+        if (req.method === 'GET' && !segment) { send(200, getPayable(store, actor, id)); return; }
+        if (req.method === 'POST' && !segment) { send(200, updatePayable(store, actor, id, await readBody(req))); return; }
+        if (req.method === 'POST' && segment === 'void') { send(200, voidPayable(store, actor, id, await readBody(req))); return; }
+        if (req.method === 'POST' && segment === 'documents') { send(201, uploadPayableDocument(store, actor, id, await readBody(req, 9_800_000))); return; }
+      }
+      const payableDocumentRoute = pathname.match(/^\/api\/payable-documents\/([0-9a-f-]{36})\/content$/);
+      if (payableDocumentRoute && req.method === 'GET') {
+        const document = getPayableDocument(store, actor, payableDocumentRoute[1]);
+        res.writeHead(200, { 'Content-Type': document.mime, 'Content-Disposition': `attachment; filename="supporting-document"; filename*=UTF-8''${encodeURIComponent(document.name)}` });
+        res.end(Buffer.from(document.content)); return;
+      }
+
       if (pathname.startsWith('/api/petty-cash') || pathname.startsWith('/api/replenishments')) permit(actor, PETTY_CASH_FUND_ROLES);
       if (pathname === '/api/petty-cash' && req.method === 'GET') {
-        send(200, { ...ledger(store, { from: url.searchParams.get('from') || '', to: url.searchParams.get('to') || '', type: url.searchParams.get('type') || '', limit: Number(url.searchParams.get('limit')) || 200 }), replenishments: listReplenishments(store) });
+        const range = { from: dateParam(url, 'from'), to: dateParam(url, 'to') };
+        send(200, { ...ledger(store, { ...range, type: url.searchParams.get('type') || '', limit: Number(url.searchParams.get('limit')) || 200 }), summary: periodSummary(store, range), replenishments: listReplenishments(store) });
         return;
       }
       if (pathname === '/api/petty-cash/open' && req.method === 'POST') { send(201, setOpeningBalance(store, actor, await readBody(req))); return; }

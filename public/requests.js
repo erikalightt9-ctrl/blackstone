@@ -102,6 +102,7 @@ export function createRequestsView(ctx) {
           ${config.finalApprovers.map(name => `<option${name === (request?.finalApprover || config.defaultFinalApprover) ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select>
           <small>Signs the Approved By line of the printed form.</small></label>
         <label class="field full">Purpose / remarks<textarea id="purpose">${esc(request?.purpose || '')}</textarea></label>
+        ${request?.payableNumber ? `<p class="field full muted small-text">Pays bill ${esc(request.payableNumber)} on the payables register. The total cannot exceed what is left on that bill.</p>` : ''}
       </div>
       <h3 class="gap-lg">Expense details</h3>
       <table class="line-table"><thead><tr><th>Particulars</th><th>Accounting category</th><th>Qty.</th><th>Unit amount</th><th class="right">Amount</th><th></th></tr></thead>
@@ -117,6 +118,8 @@ export function createRequestsView(ctx) {
       const body = {
         dateRequested: value('dateRequested'), requestedBy: value('requestedBy'), payee: value('payee'),
         purpose: value('purpose'), finalApprover: value('finalApprover'),
+        // Editing a draft keeps the bill it was filed against; the link is made from the bill.
+        payableId: request?.payableId || '',
         lines: lines.filter(line => line.particulars.trim()).map(line => ({ particulars: line.particulars.trim(), categoryId: line.categoryId, quantity: Number(line.quantity), unitAmount: Number(line.unitAmount) })),
       };
       try {
@@ -149,6 +152,7 @@ export function createRequestsView(ctx) {
         <div><dt>Approved by</dt><dd>${esc(request.finalApprover)}</dd></div>
         <div><dt>Approval recorded by</dt><dd>${esc(request.approver?.name || 'Pending')}</dd></div>
         <div><dt>Purpose / remarks</dt><dd>${esc(request.purpose || '—')}</dd></div>
+        ${request.payableNumber ? `<div><dt>Pays bill</dt><dd>${esc(request.payableNumber)}</dd></div>` : ''}
       </dl>
       <h3 class="section-gap">Expense details</h3>
       <table><thead><tr><th>Particulars</th><th>Accounting category</th><th class="right">Qty.</th><th class="right">Unit amount</th><th class="right">Amount</th></tr></thead>

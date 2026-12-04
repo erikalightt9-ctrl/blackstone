@@ -3,6 +3,7 @@ import { createPettyCashView } from './pettycash.js';
 import { createReportsView } from './reports.js';
 import { createBankView } from './bank.js';
 import { createAccountsView } from './accounts.js';
+import { createPayablesView } from './payables.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -83,6 +84,7 @@ export const categoriesFor = (selected = '') => boot.categories
 const can = (...roles) => roles.includes(auth.user.role);
 // The Dashboard has no nav button of its own: the company logo is the way home.
 const NAV = [
+  { id: 'payables', label: 'Payables', icon: '⏲', needs: b => b.canSeePayables, count: b => b.dashboard.payables?.alerts || 0 },
   { id: 'payment', label: 'Payment Requests', icon: '✉' },
   { id: 'petty_cash', label: 'Petty Cash Requests', icon: '☷' },
   { id: 'fund', label: 'Petty Cash Fund', icon: '₱', needs: b => b.canSeePettyCashFund },
@@ -97,8 +99,23 @@ export async function refresh({ silent = false } = {}) {
   try {
     boot = await api('/bootstrap');
     if (!silent) render();
-    else { renderContent(); renderTopbar(); }
+    else { renderContent(); renderTopbar(); renderNav(); }
   } catch (error) { fail(error); }
+}
+
+// The Payables button carries a count of bills overdue or due soon, refreshed with every
+// committed change so the alert is current without a reload.
+function navButtons() {
+  return NAV.filter(item => !item.needs || item.needs(boot)).map(item => {
+    const count = item.count ? item.count(boot) : 0;
+    return `<button data-page="${item.id}" class="${page === item.id ? 'active' : ''}"><span class="icon">${item.icon}</span>${item.label}${count ? `<span class="nav-count" title="Bills overdue or due soon">${count}</span>` : ''}</button>`;
+  }).join('');
+}
+function renderNav() {
+  const nav = document.querySelector('#nav');
+  if (!nav) return;
+  nav.innerHTML = navButtons();
+  nav.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page)));
 }
 
 function renderTopbar() {
@@ -115,7 +132,7 @@ function render() {
     <aside class="sidebar">
       <button class="brand" data-page="overview" title="Go to the dashboard" aria-label="${esc(boot.config.companyName)} - go to the dashboard">
         <img class="brand-logo" data-logo src="/brand/logo.png" alt="${esc(boot.config.companyName)}"><span>Financial Monitoring</span></button>
-      <nav class="nav">${NAV.filter(item => !item.needs || item.needs(boot)).map(item => `<button data-page="${item.id}" class="${page === item.id ? 'active' : ''}"><span class="icon">${item.icon}</span>${item.label}</button>`).join('')}</nav>
+      <nav class="nav" id="nav">${navButtons()}</nav>
       <div class="sidebar-foot">
         ${can('admin') ? `<button data-page="settings" class="${page === 'settings' ? 'active' : ''}">Settings</button>` : ''}
         <button id="change-password">Change password</button><button id="sign-out">Sign out</button></div>
@@ -135,6 +152,7 @@ function renderContent() {
   const host = document.querySelector('#content');
   if (!host) return;
   if (page === 'overview') return renderOverview(host);
+  if (page === 'payables') return (views.payables ||= createPayablesView(context())).render(host);
   if (page === 'payment' || page === 'petty_cash') return (views.requests ||= createRequestsView(context())).render(host, page);
   if (page === 'fund') return (views.fund ||= createPettyCashView(context())).render(host);
   if (page === 'bank') return (views.bank ||= createBankView(context())).render(host);
@@ -155,8 +173,45 @@ function listen() {
 function tile(label, value, note = '') {
   return `<div class="tile"><strong>${esc(value)}</strong><span>${esc(label)}</span>${note ? `<em>${esc(note)}</em>` : ''}</div>`;
 }
+// Bills overdue or due within the warning window, most urgent first. Shown only to those who
+// may see the register; for everyone else the panel is simply absent.
+function alertsPanel(payables) {
+  if (!payables) return '';
+  const rows = [...payables.overdue, ...payables.dueSoon].slice(0, 8);
+  const more = payables.alerts - rows.length;
+  return `<section class="module alerts">
+    <div class="module-head"><div><h2><span class="card-emoji">⏰</span>Payables</h2>
+      <p class="muted sub-note">${payables.openCount} bill${payables.openCount === 1 ? '' : 's'} open &middot; ${money(payables.paid)} paid to date</p></div>
+      <div class="lead">${money(payables.outstanding)}<small>Outstanding</small></div></div>
+    <div class="tiles">
+      ${tile('Overdue', money(payables.overdueAmount), `${payables.overdue.length} bill${payables.overdue.length === 1 ? '' : 's'}`)}
+      ${tile(`Due in the next ${payables.dueSoonDays} days`, money(payables.dueSoonAmount), `${payables.dueSoon.length} bill${payables.dueSoon.length === 1 ? '' : 's'}`)}
+      ${tile('Billed in total', money(payables.total), `${payables.count} bill${payables.count === 1 ? '' : 's'} on file`)}
+    </div>
+    ${rows.length ? `<div class="scroll"><table><thead><tr><th>Bill</th><th>Supplier</th><th>Due</th><th class="right">Balance</th></tr></thead><tbody>
+      ${rows.map(bill => `<tr class="clickable" data-bill="${bill.id}"><td><span class="ref">${esc(bill.number)}</span></td><td>${esc(bill.supplier)}</td>
+        <td>${esc(bill.dueDate)}${bill.overdue ? `<small class="overdue">${bill.daysOverdue} day${bill.daysOverdue === 1 ? '' : 's'} overdue</small>`
+          : `<small class="due-soon">${bill.daysUntilDue === 0 ? 'Due today' : `Due in ${bill.daysUntilDue} day${bill.daysUntilDue === 1 ? '' : 's'}`}</small>`}</td>
+        <td class="right">${money(bill.balance)}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty"><strong>Nothing due</strong>No bill is overdue or due soon.</div>'}
+    <div class="module-foot"><span>${more > 0 ? `${more} more due or overdue &middot; ` : ''}Paid through Payment Requests</span><button class="small" data-open="payables">Open payables</button></div>
+  </section>`;
+}
+
+// Where the money goes: the largest categories across every request the viewer may see.
+function categoriesPanel(categories) {
+  if (!categories?.length) return '';
+  const top = Math.max(...categories.map(row => row.amount), 1);
+  return `<section class="module"><div class="module-head"><div><h2><span class="card-emoji">📊</span>Expenses by category</h2>
+      <p class="muted sub-note">Payment and petty cash requests, excluding cancelled and rejected</p></div></div>
+    <div class="bars">${categories.map(row => `<div class="bar-row"><span>${esc(row.name)}</span>
+      <div class="bar"><i data-share="${(row.amount / top * 100).toFixed(1)}"></i></div><strong>${money(row.amount)}</strong></div>`).join('')}</div>
+    <div class="module-foot"><span>Daily, weekly, monthly and annual figures are in Reports.</span><button class="small" data-open="reports">Open reports</button></div>
+  </section>`;
+}
+
 function renderOverview(host) {
-  const { payment, pettyCash, bank } = boot.dashboard;
+  const { payment, pettyCash, bank, payables, categories } = boot.dashboard;
   host.innerHTML = `<div class="page-head dashboard-head"><div><div class="eyebrow">Stronger resources, brighter tomorrow</div><h1>Finance dashboard</h1>
       <p class="muted">Every request, approval, payment and petty cash movement in one place.</p></div>
       <div class="hello">
@@ -193,11 +248,13 @@ function renderOverview(host) {
           <span><button class="small" data-open="petty_cash">Requests</button>${pettyCash.seesFund ? ' <button class="small" data-open="fund">Fund &amp; ledger</button>' : ''}</span></div>
       </section>
     </div>
+    ${alertsPanel(payables)}
+    ${categoriesPanel(categories)}
     ${bank ? `<section class="module">
       <div class="module-head"><div><h2><span class="card-emoji">🏦</span>Bank Records</h2><p class="muted sub-note">${bank.entries} passbook entr${bank.entries === 1 ? 'y' : 'ies'} encoded</p></div>
         ${bank.balances.length === 1 ? `<div class="lead">${cash(bank.balances[0].balance, bank.balances[0].symbol, bank.balances[0].decimals)}<small>${esc(bank.balances[0].currency)} balance</small></div>` : ''}</div>
       <div class="tiles">
-        ${bank.balances.length ? bank.balances.slice(0, 4).map(item => tile(item.account, cash(item.balance, item.symbol, item.decimals), `${item.currency} &middot; as of ${item.asOf}`)).join('')
+        ${bank.balances.length ? bank.balances.slice(0, 4).map(item => tile(item.account, cash(item.balance, item.symbol, item.decimals), `${item.currency} · as of ${item.asOf}`)).join('')
           : tile('Accounts opened', 0, 'enter a beginning balance to start')}
         ${bank.balances.length > 4 ? tile('Other accounts', bank.balances.length - 4, 'see Bank Records') : ''}
       </div>
@@ -205,6 +262,12 @@ function renderOverview(host) {
         <button class="small" data-open="bank">Open module</button></div>
     </section>` : ''}`;
   host.querySelectorAll('[data-open]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.open)));
+  // Set through the CSSOM: the security policy refuses inline style attributes.
+  host.querySelectorAll('[data-share]').forEach(bar => { bar.style.width = `${Math.min(Number(bar.dataset.share) || 0, 100)}%`; });
+  host.querySelectorAll('[data-bill]').forEach(row => row.addEventListener('click', () => {
+    setPage('payables');
+    views.payables?.detail(row.dataset.bill);
+  }));
 }
 
 function passwordDialog() {
@@ -244,6 +307,9 @@ async function renderSettings(host) {
         <label class="field">Payment Request numbering<input id="paymentNumberFormat" value="${esc(config.paymentNumberFormat)}"></label>
         <label class="field">Petty Cash numbering<input id="pettyCashNumberFormat" value="${esc(config.pettyCashNumberFormat)}"></label>
         <label class="field">Replenishment numbering<input id="replenishmentNumberFormat" value="${esc(config.replenishmentNumberFormat)}"></label>
+        <label class="field">Payables (bill) numbering<input id="payableNumberFormat" value="${esc(config.payableNumberFormat)}"></label>
+        <label class="field">Warn of bills due within (days)<input id="dueSoonDays" type="number" min="0" max="365" value="${esc(config.dueSoonDays ?? 7)}">
+          <small>Bills due within this many days are flagged on the dashboard and the Payables menu.</small></label>
         <label class="field">Default approver<select id="defaultFinalApprover">
           ${config.finalApprovers.map(name => `<option${name === config.defaultFinalApprover ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
         <label class="field full">Authorized approvers<input id="finalApprovers" value="${esc(config.finalApprovers.join(', '))}">
@@ -279,6 +345,8 @@ async function renderSettings(host) {
         companyName: value('companyName'), currencySymbol: value('currencySymbol'),
         paymentNumberFormat: value('paymentNumberFormat'), pettyCashNumberFormat: value('pettyCashNumberFormat'),
         replenishmentNumberFormat: value('replenishmentNumberFormat'),
+        payableNumberFormat: value('payableNumberFormat'),
+        dueSoonDays: Number(value('dueSoonDays')),
         finalApprovers: value('finalApprovers').split(',').map(name => name.trim()).filter(Boolean),
         defaultFinalApprover: value('defaultFinalApprover'),
         accountTypes: value('accountTypes').split(',').map(name => name.trim()).filter(Boolean),

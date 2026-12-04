@@ -5,6 +5,9 @@ export const DEFAULT_CONFIG = {
   paymentNumberFormat: 'PR-{YYYY}-{SEQ:6}',
   pettyCashNumberFormat: 'PCR-{YYYY}-{SEQ:6}',
   replenishmentNumberFormat: 'PCF-{YYYY}-{SEQ:4}',
+  payableNumberFormat: 'AP-{YYYY}-{SEQ:6}',
+  // A bill is flagged "due soon" this many days before its due date.
+  dueSoonDays: 7,
   finalApprovers: ['Demry Cheng', 'Vicente Cheng'],
   defaultFinalApprover: 'Demry Cheng',
   pettyCashOpeningBalance: 0,
@@ -40,6 +43,8 @@ export const DEFAULT_CATEGORIES = [
   ['RETAINERS-FEE', 'Retainers Fee'],
   ['SALARIES-WAGES', 'Salaries and Wages'],
   ['SPONSORSHIP', 'Sponsorship'],
+  ['SUBSCRIPTIONS', 'Subscriptions'],
+  ['SUPPLIERS', 'Suppliers'],
   ['TRANSPORTATION', 'Transportation'],
   ['UTILITIES', 'Utilities'],
 ];
@@ -70,6 +75,14 @@ export const BANK_RECORD_ROLES = ['admin', 'approver', 'maker'];
 // Who may open a bank or a bank account, rename one, or take one out of use. Makers encode
 // against the accounts but do not decide which accounts the company has.
 export const BANK_ADMIN_ROLES = ['admin', 'approver'];
+
+// Accounts Payable. Bills are company records rather than one maker's requests, so everyone
+// who files or releases payments records them and sees all of them. A requester files
+// requests only and is kept out, like the bank accounts and the fund. Voiding is a releaser's
+// decision, as cancelling a request is.
+export const PAYABLE_WRITE_ROLES = ['admin', 'approver', 'maker'];
+export const PAYABLE_READ_ROLES = [...PAYABLE_WRITE_ROLES, 'viewer'];
+export const PAYABLE_VOID_ROLES = ['admin', 'approver'];
 
 // Starting currencies, written once when the database is new and never re-seeded, so one
 // removed by an administrator stays removed. Every field of every row is editable, more can

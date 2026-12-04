@@ -4,6 +4,7 @@ import { AppError, permit } from './errors.mjs';
 import { toCentavos, toPeso } from './money.mjs';
 import { transition } from './workflow.mjs';
 import { requestRow, getRequest, shapePayment } from './requests.mjs';
+import { payableBalanceCents } from './payables.mjs';
 
 // Releasing a payment records the check or transfer details *and* the release in one step.
 // The payment is a record attached to the approved request; the approved request itself is
@@ -24,6 +25,10 @@ export function releasePayment(store, actor, requestId, input) {
     const status = transition('payment', 'release', row.status);
     const amountCents = toCentavos(value.amount);
     if (amountCents > row.total_cents) throw new AppError(`The payment of ${value.amount.toFixed(2)} exceeds the approved total of ${toPeso(row.total_cents).toFixed(2)}. Cancel the request and file a corrected one.`);
+    if (row.payable_id) {
+      const { number, balanceCents } = payableBalanceCents(store, row.payable_id);
+      if (amountCents > balanceCents) throw new AppError(`The payment of ${value.amount.toFixed(2)} is more than the ${toPeso(Math.max(balanceCents, 0)).toFixed(2)} still owed on bill ${number}.`, 409);
+    }
     const at = new Date().toISOString();
     store.run(`INSERT INTO payments(id, request_id, method, bank, check_number, check_date, amount_cents, payee, date_prepared, date_released, released_by, received_by, remarks, recorded_by, recorded_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

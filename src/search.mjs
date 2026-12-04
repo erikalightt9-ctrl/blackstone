@@ -5,6 +5,7 @@ import { seesAllRequests, linesOf } from './requests.mjs';
 import { balanceCentavos } from './pettycash.mjs';
 import { PETTY_CASH_FUND_ROLES } from './defaults.mjs';
 import { bankSummary } from './bank.mjs';
+import { payablesSummary } from './payables.mjs';
 
 // Every list, filter and dashboard count comes through here, so a maker can never be shown
 // another maker's request by a route that forgot to filter.
@@ -97,5 +98,16 @@ export function dashboard(store, actor) {
       } : {}),
     },
     bank: bankSummary(store, actor),
+    payables: payablesSummary(store, actor),
+    categories: categoryBreakdown(store, sql, params),
   };
+}
+
+// Where the money goes, for the dashboard: the top categories across every request the actor
+// may see, leaving out what was cancelled or rejected - the same basis as the category report.
+function categoryBreakdown(store, sql, params, limit = 8) {
+  return store.all(`SELECT c.id, c.name, COALESCE(SUM(l.amount_cents), 0) AS amount FROM requests r
+      JOIN request_lines l ON l.request_id = r.id JOIN categories c ON c.id = l.category_id
+    WHERE ${sql} AND r.status NOT IN ('cancelled', 'rejected') GROUP BY c.id ORDER BY amount DESC LIMIT ?`, ...params, limit)
+    .map(row => ({ id: row.id, name: row.name, amount: toPeso(row.amount) }));
 }

@@ -213,3 +213,85 @@ test('rate limiting stops repeated bad passwords on one account', async t => {
   }
   assert.ok(blocked, 'the account is locked out before a twelfth guess');
 });
+
+test('a bill travels the payables API: record, attach, pay down, list, report and alert', async t => {
+  const server = await serve(t);
+  const { raw, store } = server;
+  await raw('/api/setup', { method: 'POST', body: { token: 'test-only-setup-code', username: 'admin', fullName: 'System Administrator', email: 'admin@example.test', password: 'strong-test-password' } });
+  const admin = await account(server, { username: 'admin' });
+  const maker = await account(server, { username: 'maker1', fullName: 'Ana Maker', role: 'maker' }, admin);
+  const requester = await account(server, { username: 'req1', fullName: 'Fay Requester', role: 'requester' }, admin);
+  const utilities = store.get("SELECT id FROM categories WHERE code = 'UTILITIES'").id;
+
+  const created = await json(await raw('/api/payables', { method: 'POST', ...maker.auth, body: {
+    supplier: 'Meralco', invoiceNumber: 'INV-9', billDate: '2026-01-01', dueDate: '2026-01-10', categoryId: utilities, description: 'Power', amount: 1000,
+  } }));
+  assert.equal(created.status, 201);
+  const id = created.body.id;
+  assert.match(created.body.number, /^AP-2026-/);
+  assert.equal((await raw('/api/payables', requester.auth)).status, 403, 'a requester cannot list bills');
+  assert.equal((await raw('/api/payables', { method: 'POST', ...maker.auth, body: { supplier: '' } })).status, 400);
+
+  const pdf = Buffer.from('%PDF-1.4 bill').toString('base64');
+  const attached = await json(await raw(`/api/payables/${id}/documents`, { method: 'POST', ...maker.auth, body: { name: 'bill.pdf', mime: 'application/pdf', content: pdf } }));
+  assert.equal(attached.status, 201);
+  const download = await raw(`/api/payable-documents/${attached.body.id}/content`, maker.auth);
+  assert.equal(download.status, 200);
+  assert.equal(Buffer.from(await download.arrayBuffer()).toString(), '%PDF-1.4 bill');
+
+  const edited = await json(await raw(`/api/payables/${id}`, { method: 'POST', ...maker.auth, body: { ...created.body, amount: 1200 } }));
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.amount, 1200);
+
+  const request = await json(await raw('/api/requests', { method: 'POST', ...maker.auth, body: {
+    kind: 'payment', dateRequested: '2026-01-05', requestedBy: 'Ana Maker', payee: 'Meralco', purpose: 'Power', finalApprover: 'Vicente Cheng', payableId: id,
+    lines: [{ particulars: 'Power', quantity: 1, unitAmount: 1200, categoryId: utilities }],
+  } }));
+  assert.equal(request.status, 201);
+  assert.equal(request.body.payableId, id);
+  await raw(`/api/requests/${request.body.id}/submit`, { method: 'POST', ...maker.auth, body: {} });
+  await raw(`/api/requests/${request.body.id}/approve`, { method: 'POST', ...admin.auth, body: {} });
+  const tooMuch = await raw(`/api/requests/${request.body.id}/release`, { method: 'POST', ...admin.auth, body: {
+    method: 'Cash', bank: '', checkNumber: '', checkDate: '', amount: 1200.01, payee: 'Meralco', datePrepared: '2026-01-06', dateReleased: '2026-01-06', receivedBy: 'Meralco', remarks: '',
+  } });
+  assert.equal(tooMuch.status, 400, 'more than the request total is refused');
+  const released = await raw(`/api/requests/${request.body.id}/release`, { method: 'POST', ...admin.auth, body: {
+    method: 'Cash', bank: '', checkNumber: '', checkDate: '', amount: 1200, payee: 'Meralco', datePrepared: '2026-01-06', dateReleased: '2026-01-06', receivedBy: 'Meralco', remarks: '',
+  } });
+  assert.equal(released.status, 200);
+
+  const detail = await json(await raw(`/api/payables/${id}`, maker.auth));
+  assert.equal(detail.body.status, 'paid');
+  assert.equal(detail.body.documents.length, 1);
+  const list = await json(await raw('/api/payables?status=paid&supplier=meral', maker.auth));
+  assert.equal(list.body.rows.length, 1);
+
+  const other = await json(await raw('/api/payables', { method: 'POST', ...maker.auth, body: {
+    supplier: 'PLDT', invoiceNumber: '', billDate: '2026-01-01', dueDate: '2026-01-02', categoryId: utilities, description: '', amount: 50,
+  } }));
+  assert.equal((await raw(`/api/payables/${other.body.id}/void`, { method: 'POST', ...maker.auth, body: { reason: 'Duplicate entry' } })).status, 403);
+  assert.equal((await raw(`/api/payables/${other.body.id}/void`, { method: 'POST', ...admin.auth, body: { reason: 'Duplicate entry' } })).status, 200);
+
+  const boot = await json(await raw('/api/bootstrap', maker.auth));
+  assert.equal(boot.body.canSeePayables, true);
+  assert.ok(boot.body.dashboard.payables);
+  assert.equal((await json(await raw('/api/bootstrap', requester.auth))).body.dashboard.payables, null);
+
+  const csv = await raw('/api/reports/payables-aging.csv', admin.auth);
+  assert.equal(csv.status, 200);
+  const period = await json(await raw('/api/reports/by-period?period=month', admin.auth));
+  assert.equal(period.body.rows[0].bucket, '2026-01');
+  assert.equal((await raw('/api/reports/by-period?period=fortnight', admin.auth)).status, 400);
+  assert.equal((await raw('/payables.js')).status, 200);
+});
+
+test('the petty cash page returns the period summary', async t => {
+  const server = await serve(t);
+  const { raw } = server;
+  await raw('/api/setup', { method: 'POST', body: { token: 'test-only-setup-code', username: 'admin', fullName: 'System Administrator', email: 'admin@example.test', password: 'strong-test-password' } });
+  const admin = await account(server, { username: 'admin' });
+  await raw('/api/petty-cash/open', { method: 'POST', ...admin.auth, body: { entryDate: '2026-01-01', amount: 500, source: '', remarks: '' } });
+  const fund = await json(await raw('/api/petty-cash?from=2026-01-02', admin.auth));
+  assert.equal(fund.body.summary.beginning, 500);
+  assert.equal(fund.body.summary.ending, 500);
+});

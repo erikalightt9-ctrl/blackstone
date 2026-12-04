@@ -5,6 +5,7 @@ import { toCentavos, toPeso, lineAmountCentavos, sumCentavos } from './money.mjs
 import { requireActiveCategory } from './categories.mjs';
 import { nextNumber } from './numbering.mjs';
 import { transition, availableActions, isEditable, STATUS_LABELS, KIND_LABELS } from './workflow.mjs';
+import { checkPayableLink } from './payables.mjs';
 
 export const MAKER_ROLES = ['admin', 'maker', 'requester'];
 const NUMBER_FORMAT = { payment: 'paymentNumberFormat', petty_cash: 'pettyCashNumberFormat' };
@@ -34,6 +35,8 @@ export function shapeRequest(store, row, actor = null) {
     status: row.status, statusLabel: STATUS_LABELS[row.status],
     dateRequested: row.date_requested, requestedBy: row.requested_by, payee: row.payee, purpose: row.purpose,
     finalApprover: row.final_approver, total: toPeso(row.total_cents),
+    payableId: row.payable_id || '',
+    payableNumber: row.payable_id ? (store.get('SELECT number FROM payables WHERE id = ?', row.payable_id)?.number ?? '') : '',
     maker: { id: row.maker_id, name: row.maker_name },
     approver: row.approver_id ? { id: row.approver_id, name: row.approver_name } : null,
     createdAt: row.created_at, updatedAt: row.updated_at, submittedAt: row.submitted_at,
@@ -99,11 +102,12 @@ export function createRequest(store, actor, input) {
   return store.transaction(() => {
     assertFinalApprover(store, value.finalApprover);
     const priced = priceLines(store, value.lines);
+    checkPayableLink(store, actor, { kind: value.kind, payableId: value.payableId, totalCents: sumCentavos(priced.map(line => line.amountCents)) });
     const now = new Date().toISOString();
     const { number } = nextNumber(store, store.config()[NUMBER_FORMAT[value.kind]], value.dateRequested);
     const id = randomUUID();
-    store.run(`INSERT INTO requests(id, kind, number, status, date_requested, requested_by, payee, purpose, final_approver, total_cents, maker_id, maker_name, created_at, updated_at)
-      VALUES(?,?,?,'draft',?,?,?,?,?,0,?,?,?,?)`, id, value.kind, number, value.dateRequested, value.requestedBy, value.payee, value.purpose, value.finalApprover, actor.id, actor.fullName, now, now);
+    store.run(`INSERT INTO requests(id, kind, number, status, date_requested, requested_by, payee, purpose, final_approver, total_cents, maker_id, maker_name, created_at, updated_at, payable_id)
+      VALUES(?,?,?,'draft',?,?,?,?,?,0,?,?,?,?,?)`, id, value.kind, number, value.dateRequested, value.requestedBy, value.payee, value.purpose, value.finalApprover, actor.id, actor.fullName, now, now, value.payableId || null);
     writeLines(store, id, priced);
     store.log(actor, 'create', 'request', id, { status: 'draft', detail: `${KIND_LABELS[value.kind]} ${number} created` });
     return getRequest(store, actor, id);
@@ -121,9 +125,14 @@ export function updateRequest(store, actor, id, input) {
     if (!isEditable(row.status)) throw new AppError(`A ${STATUS_LABELS[row.status]} request can no longer be edited. Cancel it and file a new request if a correction is needed.`, 409);
     assertFinalApprover(store, value.finalApprover);
     const priced = priceLines(store, value.lines);
+    // The bill a request pays is fixed when it is filed. An edit that leaves the link out, or
+    // sends it blank, keeps it; an edit cannot move the request to another bill.
+    const payableId = row.payable_id || null;
+    if (value.payableId && value.payableId !== payableId) throw new AppError('A request cannot be moved to a different bill. Cancel it and file a new one from the bill.', 409);
+    checkPayableLink(store, actor, { kind: row.kind, payableId, totalCents: sumCentavos(priced.map(line => line.amountCents)), requestId: id });
     const before = shapeRequest(store, row);
-    store.run('UPDATE requests SET date_requested = ?, requested_by = ?, payee = ?, purpose = ?, final_approver = ?, updated_at = ? WHERE id = ?',
-      value.dateRequested, value.requestedBy, value.payee, value.purpose, value.finalApprover, new Date().toISOString(), id);
+    store.run('UPDATE requests SET date_requested = ?, requested_by = ?, payee = ?, purpose = ?, final_approver = ?, payable_id = ?, updated_at = ? WHERE id = ?',
+      value.dateRequested, value.requestedBy, value.payee, value.purpose, value.finalApprover, payableId, new Date().toISOString(), id);
     writeLines(store, id, priced);
     const after = shapeRequest(store, requestRow(store, id));
     store.log(actor, 'update', 'request', id, { status: 'draft', detail: 'Draft request edited', before, after });

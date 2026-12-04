@@ -56,6 +56,7 @@ export function createPettyCashView(ctx) {
         <label>To<input type="date" id="f-to" value="${esc(filters.to)}"></label>
         <button id="apply">Apply</button><button class="ghost" id="clear">Clear</button>
       </div>
+      ${periodStrip(fund.summary)}
       <div class="scroll">${fund.entries.length ? `<table><thead><tr><th>Date</th><th>Reference</th><th>Type</th><th>Description</th>
           <th class="right">Amount in</th><th class="right">Amount out</th><th class="right">Running balance</th><th>Recorded</th></tr></thead><tbody>
         ${fund.entries.map(entry => `<tr><td>${esc(entry.entryDate)}</td><td><span class="ref">${esc(entry.reference)}</span></td>
@@ -153,6 +154,21 @@ export function createPettyCashView(ctx) {
     const anchor = document.querySelector('#amount').closest('.field');
     anchor.insertAdjacentHTML('afterend', '<label class="field">Direction<select id="direction"><option value="in">Cash into the fund</option><option value="out">Cash out of the fund</option></select></label>');
   };
+
+  // The reconciliation for the dates chosen above (or the whole life of the fund): what was
+  // in the box at the start, what went in and out, and what should be in it at the end.
+  function periodStrip(summary) {
+    if (!summary) return '';
+    const other = Math.round((summary.otherIn - summary.otherOut) * 100) / 100;
+    const range = summary.from || summary.to ? `${summary.from || 'the start'} to ${summary.to || 'today'}` : 'since the fund was opened';
+    return `<dl class="period-summary" title="Period: ${esc(range)}">
+      <div><dt>Beginning balance</dt><dd>${money(summary.beginning)}</dd></div>
+      <div><dt>Replenishments</dt><dd>${money(summary.replenishments)}</dd></div>
+      <div><dt>Expenses</dt><dd>${money(summary.expenses)}</dd></div>
+      ${other ? `<div><dt>Returns and adjustments</dt><dd>${other > 0 ? '+' : '&minus;'}${money(Math.abs(other))}</dd></div>` : ''}
+      <div><dt>Ending balance</dt><dd><strong>${money(summary.ending)}</strong></dd></div>
+    </dl>`;
+  }
 
   return { render };
 }
