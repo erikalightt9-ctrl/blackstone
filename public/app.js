@@ -990,7 +990,38 @@ function paginate(scope) {
     pager.querySelector('[data-range]').setAttribute('aria-live', 'polite');
   });
 }
-new MutationObserver(() => { sortable(root); sortable(dialog); paginate(root); paginate(dialog); }).observe(document.body, { childList: true, subtree: true });
+// Every password box gets an eye button that shows what was typed, so a long first password
+// can be checked before it is saved. It goes back to hidden on the next click.
+const EYE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+function passwordToggles(scope) {
+  scope.querySelectorAll('input[type="password"]:not([data-eye])').forEach(input => {
+    input.dataset.eye = '1';
+    const wrap = document.createElement('span');
+    wrap.className = 'pw-wrap';
+    input.before(wrap);
+    wrap.append(input);
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'pw-eye';
+    toggle.setAttribute('aria-label', 'Show password');
+    toggle.setAttribute('aria-pressed', 'false');
+    toggle.innerHTML = EYE;
+    toggle.addEventListener('click', () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      toggle.setAttribute('aria-pressed', String(show));
+      toggle.innerHTML = show ? EYE_OFF : EYE;
+      input.focus();
+    });
+    wrap.append(toggle);
+  });
+}
+new MutationObserver(() => {
+  sortable(root); sortable(dialog); paginate(root); paginate(dialog);
+  passwordToggles(root); passwordToggles(dialog);
+}).observe(document.body, { childList: true, subtree: true });
 
 (async function start() {
   const token = new URLSearchParams(location.search).get('reset');

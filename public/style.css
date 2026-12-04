@@ -365,6 +365,14 @@ td small.has-comments { color: var(--red); font-weight: 600; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
 .field { display: flex; flex-direction: column; gap: 7px; font-size: 12px; font-weight: 650; color: var(--text-2); }
 .field.full { grid-column: 1 / -1; }
+/* Show/hide password: an eye button inside the right end of every password box. */
+.pw-wrap { position: relative; display: block; }
+.pw-wrap input { width: 100%; padding-right: 44px; }
+.pw-wrap .pw-eye { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 32px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); display: grid; place-items: center; box-shadow: none; }
+.pw-wrap .pw-eye:hover { color: var(--brand); background: var(--brand-soft); }
+.pw-wrap .pw-eye[aria-pressed="true"] { color: var(--brand); }
+.pw-wrap .pw-eye svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+input::-ms-reveal, input::-ms-clear { display: none; } /* Edge's own eye would sit beside ours */
 .req { color: var(--red); font-weight: 800; margin-left: 3px; }
 .req-note { margin: 0 0 var(--sp-4); font-size: 11.5px; color: var(--muted); }
 .req-note .req { margin: 0 2px 0 0; }
