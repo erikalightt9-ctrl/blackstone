@@ -529,15 +529,17 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
 /* ------------------------------------------------------------------ 15. sign in */
 .login { min-height: 100vh; display: grid; grid-template-columns: 1.1fr 1fr; background: var(--bg); }
 .login-story {
-  position: relative; overflow: hidden; color: #fff; padding: 60px; display: flex; flex-direction: column; justify-content: space-between; gap: 28px;
+  position: relative; overflow: hidden; color: #fff; padding: 60px 60px 90px; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 40px;
   background: radial-gradient(80% 60% at 100% 100%, rgba(215, 25, 32, .28), transparent 60%), linear-gradient(170deg, #a8121b 0%, #86101a 35%, #5e0b14 65%, #26090d 100%);
   border-top: 4px solid var(--red);
 }
-.login-logo { display: block; width: min(400px, 100%); height: auto; background: #fff; border-radius: 10px; padding: 12px 16px; margin-bottom: 34px; box-shadow: 0 14px 40px rgba(0, 0, 0, .3); }
+.login-logo { display: block; width: min(400px, 100%); height: auto; background: #fff; border-radius: 10px; padding: 12px 16px; margin: 0 auto 34px; box-shadow: 0 14px 40px rgba(0, 0, 0, .3); }
 .login-story h1 { font-size: clamp(32px, 4vw, 46px); line-height: 1.1; letter-spacing: -1.5px; font-weight: 750; max-width: 520px; color: #fff; }
-.login-story p { color: #ffe1e2; max-width: 440px; font-size: 14.5px; }
-.login-story .fine-print { color: #f4c4c6; }
-.login-card { border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .07); border-radius: var(--r-lg); padding: 22px; max-width: 420px; }
+.login-story h1 { margin-left: auto; margin-right: auto; }
+.login-story p { color: #ffe1e2; max-width: 440px; font-size: 14.5px; margin-left: auto; margin-right: auto; }
+/* The brand block sits in the middle of the panel; the notice stays at its foot. */
+.login-story .fine-print { color: #f4c4c6; position: absolute; left: 0; right: 0; bottom: 28px; margin: 0 auto; }
+.login-card { border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .07); border-radius: var(--r-lg); padding: 22px; width: 100%; max-width: 420px; text-align: left; }
 .login-card span { font-size: 10px; letter-spacing: 1.6px; text-transform: uppercase; color: #ffd2d4; font-weight: 700; }
 .login-card strong { display: block; font-size: 24px; margin: 12px 0 16px; letter-spacing: -.5px; color: #fff; }
 .login-card .bars { display: flex; gap: 8px; align-items: flex-end; height: 64px; padding: 0; }
@@ -592,7 +594,7 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
   .menu-toggle { display: inline-flex; }
   .crumbs .crumb-root, .crumbs .sep { display: none; }
   .login { grid-template-columns: 1fr; }
-  .login-story { padding: 32px 24px; }
+  .login-story { padding: 32px 24px 64px; }
   .login-card { display: none; }
 }
 @media (max-width: 680px) {
