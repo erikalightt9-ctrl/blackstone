@@ -145,7 +145,7 @@ export function createPayablesView(ctx) {
         </tbody></table>` : '<p class="muted small-text">No payment requests filed against this bill yet.</p>'}
 
       <h3 class="section-gap">Invoices and billing statements</h3>
-      ${bill.documents.length ? `<ul class="history">${bill.documents.map(document => `<li><a href="/api/payable-documents/${document.id}/content">${esc(document.name)}</a>
+      ${bill.documents.length ? `<ul class="history">${bill.documents.map(document => `<li><a href="/api/payable-documents/${document.id}/content">${esc(document.name)}</a> &middot; <a href="/api/payable-documents/${document.id}/content?view=1" target="_blank" rel="noopener">Open to print</a>
         <time>${esc(document.uploadedBy)} &middot; ${esc(stamp(document.uploadedAt))} &middot; ${Math.ceil(document.size / 1024)} KB</time></li>`).join('')}</ul>`
         : '<p class="muted small-text">No documents attached.</p>'}
       ${boot().canWritePayables ? '<input type="file" id="file" accept=".pdf,image/*" class="file-input">' : ''}

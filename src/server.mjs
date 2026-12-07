@@ -17,7 +17,7 @@ import { releasePayment } from './payments.mjs';
 import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, periodSummary, createReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
 import { listRequests, dashboard } from './search.mjs';
 import { runReport, toCsv, reportsFor } from './reports.mjs';
-import { uploadDocument, getDocument } from './documents.mjs';
+import { uploadDocument, getDocument, disposition } from './documents.mjs';
 import { createPayable, updatePayable, voidPayable, getPayable, listPayables, uploadPayableDocument, getPayableDocument, PAYABLE_STATUS_LABELS } from './payables.mjs';
 import { requestPdf } from './pdf.mjs';
 import { listBankRecords, getBankRecord, createBankRecord, updateBankRecord, voidBankRecord, openBankAccount, ensureBankOpenings } from './bank.mjs';
@@ -281,7 +281,7 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
       const documentRoute = pathname.match(/^\/api\/documents\/([0-9a-f-]{36})\/content$/);
       if (documentRoute && req.method === 'GET') {
         const document = getDocument(store, actor, documentRoute[1]);
-        res.writeHead(200, { 'Content-Type': document.mime, 'Content-Disposition': `attachment; filename="supporting-document"; filename*=UTF-8''${encodeURIComponent(document.name)}` });
+        res.writeHead(200, { 'Content-Type': document.mime, 'Content-Disposition': disposition(document, url.searchParams.get('view') === '1') });
         res.end(Buffer.from(document.content)); return;
       }
 
@@ -300,7 +300,7 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
       const payableDocumentRoute = pathname.match(/^\/api\/payable-documents\/([0-9a-f-]{36})\/content$/);
       if (payableDocumentRoute && req.method === 'GET') {
         const document = getPayableDocument(store, actor, payableDocumentRoute[1]);
-        res.writeHead(200, { 'Content-Type': document.mime, 'Content-Disposition': `attachment; filename="supporting-document"; filename*=UTF-8''${encodeURIComponent(document.name)}` });
+        res.writeHead(200, { 'Content-Type': document.mime, 'Content-Disposition': disposition(document, url.searchParams.get('view') === '1') });
         res.end(Buffer.from(document.content)); return;
       }
 

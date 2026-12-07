@@ -65,7 +65,7 @@ test('only those who file and those who approve appear in the workflow at all', 
   const roles = new Set();
   for (const actions of Object.values(ACTIONS)) for (const rule of Object.values(actions)) for (const role of rule.roles) roles.add(role);
   // A requester files and submits like a maker; everything after that is the approver's.
-  assert.deepEqual([...roles].sort(), ['admin', 'approver', 'maker', 'requester']);
+  assert.deepEqual([...roles].sort(), ['admin', 'approver', 'maker', 'requester', 'signatory']);
   for (const [kind, actions] of Object.entries(ACTIONS)) {
     for (const [action, rule] of Object.entries(actions)) {
       if (action === 'submit') continue;

@@ -49,17 +49,23 @@ export const DEFAULT_CATEGORIES = [
   ['UTILITIES', 'Utilities'],
 ];
 
-export const ROLES = ['admin', 'maker', 'requester', 'approver', 'viewer'];
-// The people who actually approve - Demry Cheng and Vicente Cheng - sign the printed form
-// and hold no account here. A "Releaser" is the member of staff who records that signed
+export const ROLES = ['admin', 'maker', 'requester', 'signatory', 'approver', 'viewer'];
+// The final approvers - Demry Cheng and Vicente Cheng by default - sign the printed form and
+// need no account here. A "Releaser" is the member of staff who records that signed
 // approval in the system and then releases the payment or disburses the cash.
-export const ROLE_LABELS = { admin: 'Administrator / Releaser', maker: 'Maker', requester: 'Requester', approver: 'Releaser', viewer: 'Viewer' };
+//
+// The stored id of a Releaser is 'approver', from before the two were separate. The "Approver"
+// role is therefore 'signatory': it approves or rejects requests in the system and never moves
+// money, so it is absent from the release, fund, bank and payables roles.
+export const ROLE_LABELS = { admin: 'Administrator / Releaser', maker: 'Maker', requester: 'Requester', signatory: 'Approver', approver: 'Releaser', viewer: 'Viewer' };
+export const DECIDER_ROLES = ['admin', 'approver', 'signatory'];
 // A Requester files payment and petty cash requests and nothing else. They are a Maker without
 // the passbook: deliberately absent from BANK_RECORD_ROLES below, and from the fund roles, so
 // they never see the bank accounts or what is in the petty cash box.
 export const FILER_ROLES = ['maker', 'requester'];
 // The Accounting / Internal copy carries the expense classifications and stays with these roles.
-export const ACCOUNTING_COPY_ROLES = ['admin', 'approver'];
+// A viewer already reads every request and its categories on screen, so may print them too.
+export const ACCOUNTING_COPY_ROLES = ['admin', 'approver', 'viewer'];
 export const PAYMENT_METHODS = ['Check', 'Bank Transfer', 'Cash', 'Online Payment'];
 export const LEDGER_TYPES = ['opening', 'replenishment', 'disbursement', 'return', 'adjustment'];
 

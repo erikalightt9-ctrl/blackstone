@@ -6,6 +6,8 @@
 //   Approver/Releaser approves it, then releases the payment or disburses the cash
 // Final approval is a physical signature on the printed form, not a step in this system;
 // the selected final approver's name is printed in the PDF's signature block.
+import { DECIDER_ROLES } from './defaults.mjs';
+
 export const KINDS = ['payment', 'petty_cash'];
 export const STATUSES = ['draft', 'submitted', 'approved', 'paid', 'disbursed', 'rejected', 'cancelled'];
 export const STATUS_LABELS = {
@@ -16,8 +18,8 @@ export const KIND_LABELS = { payment: 'Payment Request', petty_cash: 'Petty Cash
 
 const shared = {
   submit: { from: ['draft'], to: 'submitted', roles: ['admin', 'maker', 'requester'] },
-  approve: { from: ['submitted'], to: 'approved', roles: ['admin', 'approver'] },
-  reject: { from: ['submitted'], to: 'rejected', roles: ['admin', 'approver'] },
+  approve: { from: ['submitted'], to: 'approved', roles: DECIDER_ROLES },
+  reject: { from: ['submitted'], to: 'rejected', roles: DECIDER_ROLES },
   cancel: { from: ['draft', 'submitted', 'approved', 'paid', 'disbursed'], to: 'cancelled', roles: ['admin', 'approver'] },
 };
 export const ACTIONS = {

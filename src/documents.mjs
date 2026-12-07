@@ -6,9 +6,12 @@ import { requestRow, seesAllRequests, MAKER_ROLES } from './requests.mjs';
 import { isEditable } from './workflow.mjs';
 
 // Supporting documents. Stored in the database rather than on disk so a backup of the
-// database is a complete record, and served back only as downloads, never inline HTML.
+// database is a complete record, and served back as downloads or, to print, opened in the
+// browser when they are one of the PRINTABLE types - never as HTML.
 export const MAX_BYTES = 7_000_000;
 export const ALLOWED_MIME = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/tiff'];
+const PRINTABLE = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+export const disposition = (document, view) => `${view && PRINTABLE.includes(document.mime) ? 'inline' : 'attachment'}; filename="supporting-document"; filename*=UTF-8''${encodeURIComponent(document.name)}`;
 
 export function uploadDocument(store, actor, requestId, input) {
   permit(actor, [...MAKER_ROLES, 'approver']);

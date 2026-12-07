@@ -47,9 +47,10 @@ Two kinds of people use this system, and a third approves without ever signing i
 | Role | Can do |
 | --- | --- |
 | **Maker** | Create and edit drafts, submit them, attach documents, follow their own requests through to the payment details, and encode and correct Bank Records |
+| **Approver** | See every request, approve or reject it, and comment. Never releases money, and sees no bank records, payables or petty cash fund |
 | **Releaser** | Record the signed approval, reject or cancel any request, then release the payment or disburse the cash; approve and fund replenishments; review, correct and void Bank Records |
 | **Administrator / Releaser** | Everything above, plus accounts, configuration, the category master list, opening the fund and documented fund adjustments |
-| **Viewer** | Read-only access to every request and to Bank Records |
+| **Viewer** | Read-only access to every request and to Bank Records, including printing every form, report and attached document |
 
 **The petty cash fund balance is restricted.** A maker files petty cash requests but is never
 shown what is in the box: the balance, the ledger, the replenishments and every figure derived
@@ -145,7 +146,7 @@ The classification is an internal field:
 
 - **Standard Request Copy** — for the requester, payee, approval and release. No categories.
 - **Accounting / Internal Copy** — the same request plus the category on each line, marked
-  *Internal use only*, and restricted to administrators and approvers.
+  *Internal use only*, and restricted to administrators, releasers and viewers.
 
 Both are generated as A4 PDFs by a dependency-free writer, carry the company letterhead,
 paginate with repeated table headings, stamp `CANCELLED` with its reason where applicable, and

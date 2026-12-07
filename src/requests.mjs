@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DECIDER_ROLES } from './defaults.mjs';
 import { createRequestSchema, requestSchema, decisionSchema, cancelSchema, commentSchema } from './schema.mjs';
 import { AppError, permit, found } from './errors.mjs';
 import { toCentavos, toPeso, lineAmountCentavos, sumCentavos } from './money.mjs';
@@ -15,7 +16,7 @@ const NUMBER_FORMAT = { payment: 'paymentNumberFormat', petty_cash: 'pettyCashNu
 
 // Makers see the requests they prepared. Approvers, viewers and administrators
 // see every request, because approval and payment are their work.
-export const seesAllRequests = actor => ['admin', 'approver', 'viewer'].includes(actor.role);
+export const seesAllRequests = actor => ['admin', 'approver', 'signatory', 'viewer'].includes(actor.role);
 function assertVisible(actor, row) {
   if (!seesAllRequests(actor) && row.maker_id !== actor.id) throw new AppError('Request not found.', 404);
   return row;
@@ -227,14 +228,14 @@ export function decideRequest(store, actor, id, action, input) {
   const value = decisionSchema.parse(input ?? {});
   return store.transaction(() => {
     const row = requestRow(store, id);
-    permit(actor, ['admin', 'approver']);
+    permit(actor, DECIDER_ROLES);
     const status = transition(row.kind, action, row.status);
     // Maker-Approver separation: preparing a request disqualifies you from approving it.
     if (action !== 'review' && row.maker_id === actor.id) throw new AppError('The maker of a request cannot also approve or reject it. Another approver must decide.', 403);
     const at = new Date().toISOString();
     if (action === 'review') store.run('UPDATE requests SET status = ?, updated_at = ? WHERE id = ?', status, at, id);
     else store.run('UPDATE requests SET status = ?, approver_id = ?, approver_name = ?, decided_at = ?, decision_remarks = ?, updated_at = ? WHERE id = ?', status, actor.id, actor.fullName, at, value.remarks, at, id);
-    const detail = { approve: `Approval recorded - printed form signed by ${row.final_approver}`, reject: 'Request rejected' }[action];
+    const detail = { approve: actor.role === 'signatory' ? `Approved by ${actor.fullName}` : `Approval recorded - printed form signed by ${row.final_approver}`, reject: 'Request rejected' }[action];
     store.log(actor, action, 'request', id, { status, detail: value.remarks ? `${detail} - ${value.remarks}` : detail });
     return getRequest(store, actor, id);
   });
@@ -263,7 +264,7 @@ export function cancelRequest(store, actor, id, input) {
 // Review feedback. A comment is an immutable audit entry: it is visible to the maker, it is
 // part of the permanent history, and it changes nothing about the request itself. This is how
 // a reviewer raises a discrepancy without touching the maker's figures.
-export const COMMENT_ROLES = ['admin', 'approver', 'maker', 'requester'];
+export const COMMENT_ROLES = [...DECIDER_ROLES, 'maker', 'requester'];
 export function addComment(store, actor, id, input) {
   permit(actor, COMMENT_ROLES);
   const value = commentSchema.parse(input);

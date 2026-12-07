@@ -95,29 +95,43 @@ export function createRequestsView(ctx) {
   </tbody></table>`;
 
   // ------------------------------------------------------------- create / edit
+  const lineAmount = line => amount((Number(line.quantity) || 0) * (Number(line.unitAmount) || 0), formCurrency());
+  // Digits and one decimal point; a pasted "1,250.00" loses its comma.
+  const decimalText = value => value.replace(/[^\d.]/g, '').replace(/^(\d*\.)(.*)$/, (_, whole, rest) => whole + rest.replace(/\./g, ''));
   function lineRows() {
     return lines.map((line, index) => `<tr>
       <td><input data-line="${index}" data-field="particulars" value="${esc(line.particulars)}" placeholder="Describe the expense"></td>
       <td><select data-line="${index}" data-field="categoryId">${categoriesFor(line.categoryId)}</select></td>
       <td class="col-qty"><input data-line="${index}" data-field="quantity" type="number" step="0.001" min="0" value="${esc(line.quantity)}"></td>
-      <td class="col-unit"><input data-line="${index}" data-field="unitAmount" type="number" step="0.01" min="0" value="${esc(line.unitAmount)}"></td>
-      <td class="amount right">${amount((Number(line.quantity) || 0) * (Number(line.unitAmount) || 0), formCurrency())}</td>
+      <td class="col-unit"><input data-line="${index}" data-field="unitAmount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" value="${esc(line.unitAmount || '')}"></td>
+      <td class="amount right">${lineAmount(line)}</td>
       <td><button class="small ghost danger" data-remove="${index}" title="Remove line">&#10005;</button></td></tr>`).join('');
   }
   function paintLines() {
     const body = document.querySelector('#lines');
     if (!body) return;
     body.innerHTML = lineRows();
-    const total = lines.reduce((sum, line) => sum + Math.round((Number(line.quantity) || 0) * (Number(line.unitAmount) || 0) * 100) / 100, 0);
-    document.querySelector('#total').textContent = amount(total, formCurrency());
+    paintTotal();
     body.querySelectorAll('[data-line]').forEach(input => {
       input.addEventListener('input', () => {
-        lines[Number(input.dataset.line)][input.dataset.field] = input.dataset.field === 'particulars' || input.dataset.field === 'categoryId' ? input.value : Number(input.value);
-        if (input.dataset.field !== 'particulars') paintLines();
+        const { field } = input.dataset;
+        const index = Number(input.dataset.line);
+        if (field === 'unitAmount') {
+          const clean = decimalText(input.value);
+          if (clean !== input.value) input.value = clean;
+        }
+        const value = field === 'particulars' || field === 'categoryId' ? input.value : Number(input.value);
+        lines = lines.map((line, i) => i === index ? { ...line, [field]: value } : line);
+        // Only the figures are refreshed: redrawing the row would take the cursor out of the box being typed in.
+        input.closest('tr').querySelector('.amount').textContent = lineAmount(lines[index]);
+        paintTotal();
       });
-      input.addEventListener('change', () => { if (input.dataset.field === 'categoryId') lines[Number(input.dataset.line)].categoryId = input.value; });
     });
     body.querySelectorAll('[data-remove]').forEach(button => button.addEventListener('click', () => { lines.splice(Number(button.dataset.remove), 1); paintLines(); }));
+  }
+  function paintTotal() {
+    const total = lines.reduce((sum, line) => sum + Math.round((Number(line.quantity) || 0) * (Number(line.unitAmount) || 0) * 100) / 100, 0);
+    document.querySelector('#total').textContent = amount(total, formCurrency());
   }
 
   const formCurrency = () => document.querySelector('#currency')?.value || 'PHP';
@@ -280,10 +294,10 @@ export function createRequestsView(ctx) {
           <td class="right">${money(entry.balance)}</td></tr>`).join('')}</tbody></table>` : ''}
 
       <h3 class="section-gap">Supporting documents</h3>
-      ${request.documents.length ? `<ul class="history">${request.documents.map(document => `<li><a href="/api/documents/${document.id}/content">${esc(document.name)}</a>
+      ${request.documents.length ? `<ul class="history">${request.documents.map(document => `<li><a href="/api/documents/${document.id}/content">${esc(document.name)}</a> &middot; <a href="/api/documents/${document.id}/content?view=1" target="_blank" rel="noopener">Open to print</a>
         <time>${esc(document.uploadedBy)} &middot; ${esc(stamp(document.uploadedAt))} &middot; ${Math.ceil(document.size / 1024)} KB</time></li>`).join('')}</ul>`
         : '<p class="muted small-text">No documents attached.</p>'}
-      <input type="file" id="file" accept=".pdf,image/*" class="file-input">
+      ${canAttach() ? '<input type="file" id="file" accept=".pdf,image/*" class="file-input">' : ''}
 
       <h3 class="section-gap">Review comments</h3>
       <p class="muted small-text">Comments are permanent and visible to the maker. Reviewing never changes the request: if a correction is needed, the maker edits the draft, or the request is cancelled and re-filed.</p>
@@ -298,18 +312,20 @@ export function createRequestsView(ctx) {
     `<button data-pdf="">Standard copy (PDF)</button>
       ${accounting ? '<button data-pdf="?copy=accounting">Accounting copy (PDF)</button>' : ''}
       ${editable ? '<button id="edit">Edit draft</button>' : ''}
-      ${actions.map(action => `<button class="${MONEY_OUT.has(action) ? 'important' : PRIMARY.has(action) ? 'primary' : action === 'cancel' || action === 'reject' ? 'danger' : ''}" data-action="${action}">${esc(ACTION_LABELS[action] || action)}</button>`).join('')}
+      ${actions.map(action => `<button class="${MONEY_OUT.has(action) ? 'important' : PRIMARY.has(action) ? 'primary' : action === 'cancel' || action === 'reject' ? 'danger' : ''}" data-action="${action}">${esc(action === 'approve' && isApprover() ? 'Approve' : ACTION_LABELS[action] || action)}</button>`).join('')}
       <button id="close">Close</button>`);
 
     document.querySelector('#close').addEventListener('click', closeDialog);
     document.querySelectorAll('[data-pdf]').forEach(button => button.addEventListener('click', () => window.open(`/api/requests/${request.id}/pdf${button.dataset.pdf}`, '_blank', 'noopener')));
     document.querySelector('#edit')?.addEventListener('click', () => form(request));
-    document.querySelector('#file').addEventListener('change', event => upload(request.id, event.target.files[0]));
+    document.querySelector('#file')?.addEventListener('change', event => upload(request.id, event.target.files[0]));
     document.querySelector('#add-comment')?.addEventListener('click', () => comment(request.id));
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => act(request, button.dataset.action)));
   }
 
-  const canComment = () => ['admin', 'approver', 'maker', 'requester'].includes(auth().user.role);
+  const canComment = () => ['admin', 'approver', 'signatory', 'maker', 'requester'].includes(auth().user.role);
+  const canAttach = () => ['admin', 'approver', 'maker', 'requester'].includes(auth().user.role);
+  const isApprover = () => auth().user.role === 'signatory';
 
   async function comment(id) {
     const text = document.querySelector('#comment-text').value.trim();
@@ -342,9 +358,10 @@ export function createRequestsView(ctx) {
   // Each action collects exactly the fields the server will require for it.
   const FORMS = {
     approve: request => ({
-      title: 'Record approval',
-      note: `Record that the printed form has been signed by ${request.finalApprover}. The approver signs on paper and holds no account here, so this entry is the system's record of that signature.`,
-      fields: [['remarks', 'Notes on the signed approval (optional)', 'textarea']],
+      title: isApprover() ? 'Approve request' : 'Record approval',
+      note: isApprover() ? `Approve ${request.number} for release. Your name and the time are recorded, and its figures are locked.`
+        : `Record that the printed form has been signed by ${request.finalApprover}. This entry is the system's record of that signature.`,
+      fields: [['remarks', isApprover() ? 'Notes (optional)' : 'Notes on the signed approval (optional)', 'textarea']],
     }),
     reject: () => ({ title: 'Reject request', note: 'Use this when the request will not be sent for signature, or comes back unsigned.', fields: [['remarks', 'Reason for rejection', 'textarea']] }),
     cancel: () => ({ title: 'Cancel request', fields: [['reason', 'Reason for cancellation', 'textarea']], note: 'The transaction is never deleted. It stays searchable and is marked CANCELLED. If petty cash was already released, record a separate return to restore the fund.' }),
