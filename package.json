@@ -15,7 +15,8 @@
     "go-live": "node scripts/go-live.mjs",
     "restore": "node scripts/restore.mjs",
     "clear-transactions": "node scripts/clear-transactions.mjs",
-    "mail:check": "node scripts/mail-check.mjs"
+    "mail:check": "node scripts/mail-check.mjs",
+    "r2:check": "node scripts/r2-check.mjs"
   },
   "dependencies": {
     "nodemailer": "^10.6.3",

@@ -7,11 +7,16 @@
 //
 //   FR_KEEP_BACKUPS    how many to keep here (default 240, about ten days of hourly copies)
 //   FR_BACKUP_COPY_TO  a second destination: OneDrive, a network share, a USB drive
+//   FR_R2_...          a copy in Cloudflare R2, under backups/ (see .env.example)
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdir, readdir, stat, unlink, copyFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, unlink, copyFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { loadEnvFile } from '../src/env.mjs';
+import { r2Settings, createR2 } from '../src/r2.mjs';
 
+loadEnvFile(path.join(path.dirname(fileURLToPath(import.meta.url)), '../.env'));
+const r2 = r2Settings();
 const KEEP = Number(process.env.FR_KEEP_BACKUPS || 240);
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const dataDirectory = path.resolve(process.env.FR_DATA_DIR || path.join(directory, '../data'));
@@ -85,8 +90,18 @@ if (elsewhere) {
     console.error(`Could not write the off-machine copy to ${elsewhere}: ${error.message}`);
     process.exitCode = 1; // the local backup stands, but this is not a silent failure
   }
-} else {
-  console.warn('FR_BACKUP_COPY_TO is not set, so every copy is on this machine only. One failed disk would take all of them.');
+} else if (!r2.configured) {
+  console.warn('Neither FR_BACKUP_COPY_TO nor R2 is set, so every copy is on this machine only. One failed disk would take all of them.');
+}
+
+if (r2.configured) {
+  try {
+    await createR2(r2).put(`backups/${path.basename(target)}`, await readFile(target));
+    console.log(`R2 copy: ${r2.bucket}/backups/${path.basename(target)}`);
+  } catch (error) {
+    console.error(`Could not copy the backup to R2: ${error.message}`);
+    process.exitCode = 1;
+  }
 }
 
 const files = (await readdir(backupDirectory)).filter(name => /^finance-.*\.sqlite$/.test(name)).sort().reverse();

@@ -173,6 +173,12 @@ export class Store {
     ];
     for (const [name, type] of paymentColumns) if (!requestColumns.has(name)) this.db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
 
+    // Where each attached file's bytes are: here, or in R2 (see attachments.mjs).
+    for (const table of ['documents', 'payable_documents']) {
+      const existing = new Set(this.db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name));
+      for (const name of ['r2_state', 'r2_sha256']) if (!existing.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} TEXT NOT NULL DEFAULT ''`);
+    }
+
     const insertConfig = this.db.prepare('INSERT OR IGNORE INTO config(key, value) VALUES(?, ?)');
     for (const [key, value] of Object.entries(DEFAULT_CONFIG)) insertConfig.run(key, JSON.stringify(value));
     // Any default category the database does not already hold is added, so a new entry in

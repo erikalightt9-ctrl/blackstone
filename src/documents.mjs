@@ -5,8 +5,8 @@ import { FILER_ROLES } from './defaults.mjs';
 import { requestRow, seesAllRequests, MAKER_ROLES } from './requests.mjs';
 import { isEditable } from './workflow.mjs';
 
-// Supporting documents. Stored in the database rather than on disk so a backup of the
-// database is a complete record, and served back as downloads or, to print, opened in the
+// Supporting documents. Saved in the database, and moved to R2 when it is connected (see
+// attachments.mjs). Without R2 a backup of the database is a complete record. Served back as downloads or, to print, opened in the
 // browser when they are one of the PRINTABLE types - never as HTML.
 export const MAX_BYTES = 7_000_000;
 export const ALLOWED_MIME = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/tiff'];

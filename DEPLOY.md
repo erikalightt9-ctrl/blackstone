@@ -344,6 +344,14 @@ reported and discarded rather than quietly filed.
 Backups use SQLite's own hot-backup, so they are safe to take while people are working.
 Copying `finance.sqlite` in Explorer while the service runs is **not** safe.
 
+**Cloudflare R2.** With the four `FR_R2_...` settings in `.env`, every backup is also copied to
+the bucket under `backups/`, hourly, and newly attached files are kept there under
+`attachments/` instead of in the database. Those files are then **not inside the database
+backups**: keep the bucket private, and never put a lifecycle rule that deletes on
+`attachments/`. One that expires `backups/` after a few months is fine. To recover from R2,
+download a backup from the Cloudflare dashboard into `data/backups` and restore it as below.
+Check the connection with `npm run r2:check`.
+
 **Keep a copy off this machine.** A backup sitting on the same disk as the database does not
 survive the disk. Point OneDrive, a network share or a USB routine at `data/backups`, or set
 `FR_BACKUP_COPY_TO` in `deploy/start-service.cmd` to a network path and each verified backup is

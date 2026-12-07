@@ -19,6 +19,8 @@ import { listRequests, dashboard } from './search.mjs';
 import { runReport, toCsv, reportsFor } from './reports.mjs';
 import { uploadDocument, getDocument, disposition } from './documents.mjs';
 import { createPayable, updatePayable, voidPayable, getPayable, listPayables, uploadPayableDocument, getPayableDocument, PAYABLE_STATUS_LABELS } from './payables.mjs';
+import { createAttachments } from './attachments.mjs';
+import { r2Settings, createR2 } from './r2.mjs';
 import { requestPdf } from './pdf.mjs';
 import { listBankRecords, getBankRecord, createBankRecord, updateBankRecord, voidBankRecord, openBankAccount, ensureBankOpenings } from './bank.mjs';
 import { bankImportTemplate, previewBankImport, commitBankImport } from './bank-import.mjs';
@@ -138,7 +140,7 @@ export function clientAddress(req, trustProxy = false, trusted = LOOPBACK) {
   return peer;
 }
 
-export function createApp({ store, origin, setupToken, logo = null, extraOrigins = '', trustProxy = false, proxies = '' }) {
+export function createApp({ store, origin, setupToken, logo = null, extraOrigins = '', trustProxy = false, proxies = '', attachments = createAttachments(store, null) }) {
   const secure = origin.startsWith('https:');
   const allowedOrigins = loopbackOrigins(origin, extraOrigins);
   const trusted = trustedProxies(proxies);
@@ -274,15 +276,16 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
           res.end(pdf); return;
         }
         if (req.method === 'POST' && !segment) { send(200, updateRequest(store, actor, id, await readBody(req))); return; }
-        if (req.method === 'POST' && segment === 'documents') { send(201, uploadDocument(store, actor, id, await readBody(req, 9_800_000))); return; }
+        if (req.method === 'POST' && segment === 'documents') { send(201, attachments.added('documents', uploadDocument(store, actor, id, await readBody(req, 9_800_000)))); return; }
         if (req.method === 'POST' && segment === 'comment') { send(201, addComment(store, actor, id, await readBody(req))); return; }
         if (req.method === 'POST' && REQUEST_ACTIONS[segment]) { send(200, REQUEST_ACTIONS[segment](store, actor, id, await readBody(req))); return; }
       }
       const documentRoute = pathname.match(/^\/api\/documents\/([0-9a-f-]{36})\/content$/);
       if (documentRoute && req.method === 'GET') {
         const document = getDocument(store, actor, documentRoute[1]);
+        const content = await attachments.content('documents', documentRoute[1], document);
         res.writeHead(200, { 'Content-Type': document.mime, 'Content-Disposition': disposition(document, url.searchParams.get('view') === '1') });
-        res.end(Buffer.from(document.content)); return;
+        res.end(content); return;
       }
 
       if (pathname === '/api/payables') {
@@ -295,13 +298,14 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
         if (req.method === 'GET' && !segment) { send(200, getPayable(store, actor, id)); return; }
         if (req.method === 'POST' && !segment) { send(200, updatePayable(store, actor, id, await readBody(req))); return; }
         if (req.method === 'POST' && segment === 'void') { send(200, voidPayable(store, actor, id, await readBody(req))); return; }
-        if (req.method === 'POST' && segment === 'documents') { send(201, uploadPayableDocument(store, actor, id, await readBody(req, 9_800_000))); return; }
+        if (req.method === 'POST' && segment === 'documents') { send(201, attachments.added('payable_documents', uploadPayableDocument(store, actor, id, await readBody(req, 9_800_000)))); return; }
       }
       const payableDocumentRoute = pathname.match(/^\/api\/payable-documents\/([0-9a-f-]{36})\/content$/);
       if (payableDocumentRoute && req.method === 'GET') {
         const document = getPayableDocument(store, actor, payableDocumentRoute[1]);
+        const content = await attachments.content('payable_documents', payableDocumentRoute[1], document);
         res.writeHead(200, { 'Content-Type': document.mime, 'Content-Disposition': disposition(document, url.searchParams.get('view') === '1') });
-        res.end(Buffer.from(document.content)); return;
+        res.end(content); return;
       }
 
       if (pathname.startsWith('/api/petty-cash') || pathname.startsWith('/api/replenishments')) permit(actor, PETTY_CASH_FUND_ROLES);
@@ -473,7 +477,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const setupToken = process.env.FR_SETUP_TOKEN || randomBytes(24).toString('hex');
   // The address in a reset email is the one people actually open, not the loopback bind.
   if (store.config().appUrl !== origin) store.setConfig('appUrl', origin);
-  const app = createApp({ store, origin, setupToken, logo: await loadLogo(), extraOrigins: process.env.FR_EXTRA_ORIGINS || '', trustProxy: process.env.FR_TRUST_PROXY === '1', proxies: process.env.FR_TRUSTED_PROXIES || '' });
+  // With R2 connected, attached files are kept there and every backup is copied there. Files
+  // that could not be moved, because R2 was unreachable, are tried again every few minutes.
+  const r2 = r2Settings();
+  if (r2.configured) console.log(`R2 connected: attachments and backups go to the bucket "${r2.bucket}".`);
+  else if (r2.partial) console.error(`R2 is NOT connected - ${r2.reason}.`);
+  const attachments = createAttachments(store, r2.configured ? createR2(r2) : null);
+  attachments.move();
+  const moveTimer = setInterval(() => attachments.move(), 5 * 60_000);
+  moveTimer.unref();
+  const app = createApp({ store, origin, setupToken, attachments, logo: await loadLogo(), extraOrigins: process.env.FR_EXTRA_ORIGINS || '', trustProxy: process.env.FR_TRUST_PROXY === '1', proxies: process.env.FR_TRUSTED_PROXIES || '' });
   app.requestTimeout = 20000; app.headersTimeout = 10000;
   app.listen(port, host, () => {
     console.log(`${store.config().companyName || DEFAULT_CONFIG.companyName} - Financial Monitoring is running at ${origin}`);
@@ -482,7 +495,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   // On a machine with a task scheduler, backups are a scheduled task and this stays off. On a
   // container host there is no scheduler, so the service takes its own - as a separate child
   // process, so a failed backup can never take the service down with it.
-  const everyMinutes = Number(process.env.FR_BACKUP_EVERY_MINUTES || 0);
+  const everyMinutes = Number(process.env.FR_BACKUP_EVERY_MINUTES ?? (r2.configured ? 60 : 0));
   let backupTimer = null;
   if (everyMinutes > 0) {
     const script = path.join(directory, '../scripts/backup.mjs');
@@ -499,6 +512,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
 
   const close = () => {
     if (backupTimer) clearInterval(backupTimer);
+    clearInterval(moveTimer);
     app.closeAllConnections();
     app.close(() => { store.close(); process.exit(0); });
   };

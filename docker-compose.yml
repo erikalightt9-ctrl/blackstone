@@ -34,6 +34,10 @@ services:
       # Each verified backup is also copied out of the volume, into ./backups on the host,
       # so the server's own backup routine can pick it up.
       FR_BACKUP_COPY_TO: /backups
+      FR_R2_ACCOUNT_ID: ${FR_R2_ACCOUNT_ID:-}
+      FR_R2_BUCKET: ${FR_R2_BUCKET:-}
+      FR_R2_ACCESS_KEY_ID: ${FR_R2_ACCESS_KEY_ID:-}
+      FR_R2_SECRET_ACCESS_KEY: ${FR_R2_SECRET_ACCESS_KEY:-}
       FR_MAIL_FROM: ${FR_MAIL_FROM:-}
       FR_SMTP_HOST: ${FR_SMTP_HOST:-}
       FR_SMTP_PORT: ${FR_SMTP_PORT:-587}
