@@ -15,7 +15,7 @@ export function createPayablesView(ctx) {
 
   const boot = () => ctx.boot;
   const role = () => ctx.auth.user.role;
-  // Filing a payment request is a maker's act; releasers approve and release, not file.
+  // Filing a payment request is a maker's act; releasers release, not file.
   const canFile = () => ['admin', 'maker'].includes(role());
 
   const statusBadge = bill => (bill.overdue

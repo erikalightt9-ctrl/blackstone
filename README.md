@@ -47,9 +47,9 @@ Two kinds of people use this system, and a third approves without ever signing i
 | Role | Can do |
 | --- | --- |
 | **Maker** | Create and edit drafts, submit them, attach documents, follow their own requests through to the payment details, and encode and correct Bank Records |
-| **Approver** | See every request, approve or reject it, and comment. Never releases money, and sees no bank records, payables or petty cash fund |
-| **Releaser** | Record the signed approval, reject or cancel any request, then release the payment or disburse the cash; approve and fund replenishments; review, correct and void Bank Records |
-| **Administrator / Releaser** | Everything above, plus accounts, configuration, the category master list, opening the fund and documented fund adjustments |
+| **Approver** | See every request, approve or reject it, and comment. The only role that can approve or reject a request. Never releases money, and sees no bank records, payables or petty cash fund |
+| **Releaser** | Once the Approver has approved a request, release the payment or disburse the cash; cancel any request; approve and fund replenishments; review, correct and void Bank Records |
+| **Administrator / Releaser** | Everything a Releaser does, plus accounts, configuration, the category master list, opening the fund and documented fund adjustments |
 | **Viewer** | Read-only access to every request and to Bank Records, including printing every form, report and attached document |
 
 **The petty cash fund balance is restricted.** A maker files petty cash requests but is never
@@ -76,22 +76,20 @@ printed form. They never sign in, and the system holds no login for either of th
 exist only as the two choices in the **Approved By** dropdown, and as the name printed on the
 Approved By line of the PDF.
 
-What the system records is that signature. A releaser opens the returned, signed form and uses
-**Record approval**, which files who signed it, who recorded it, and when. The request's own
-history keeps the two apart:
+In the system, only an **Approver** account can approve or reject a request that is For
+Approval. The Releaser and the Administrator cannot: they wait until it is approved, then
+release or disburse it. The history records who approved and when:
 
-> *Approval recorded — printed form signed by Demry Cheng* — Erika Hernando, 21 Sep 2026
+> *Approved by (the Approver's name)* — 21 Sep 2026
 
-So the request carries both the authority (the signatory on the paper) and the accountability
-(the member of staff who entered it). A maker can never record the approval of their own
-request.
+An Approver can never approve or reject a request they prepared themselves.
 
 ## Workflow
 
 ```
-              Maker            on paper              Releaser          Releaser
-Payment   Draft → For Approval → signed by Cheng → Approved → Released
-Petty cash Draft → For Approval → signed by Cheng → Approved → Disbursed
+              Maker                     Approver          Releaser
+Payment   Draft → For Approval ─────────────→ Approved → Released
+Petty cash Draft → For Approval ─────────────→ Approved → Disbursed
                        ↘ Rejected                      ↘ Cancelled (from any live status)
 ```
 

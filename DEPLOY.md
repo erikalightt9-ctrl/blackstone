@@ -325,9 +325,15 @@ In an **Administrator** PowerShell:
 powershell -ExecutionPolicy Bypass -File deploy\install-tasks.ps1
 ```
 
-That registers three scheduled tasks running as SYSTEM, so everything comes back after a
-reboot with nobody signed in: the service, the Caddy front door, and a backup **every hour**,
-keeping the last 240 in `data/backups` - ten days of hourly copies. Hourly rather than nightly
+That registers scheduled tasks running as SYSTEM, so everything comes back after a reboot with
+nobody signed in: the service, the Cloudflare tunnel (from `%USERPROFILE%\.cloudflared\finance.yml`,
+or pass `-TunnelConfig`) and, if installed, the Caddy front door. Each is restarted a minute
+after it stops. Output goes to `data\service.log` and `data\tunnel.log`. Stop any copy you
+started by hand before starting the tasks, or the new one cannot take the port.
+
+The service takes a backup **every hour** itself (`start-service.cmd` sets
+`FR_BACKUP_EVERY_MINUTES=60`), keeping the last 240 in `data/backups` - ten days of hourly
+copies. Hourly rather than nightly
 because a nightly copy puts a whole day of approvals at risk, and each backup costs a fraction
 of a second.
 

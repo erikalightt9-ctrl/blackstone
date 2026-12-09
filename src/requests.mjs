@@ -231,11 +231,11 @@ export function decideRequest(store, actor, id, action, input) {
     permit(actor, DECIDER_ROLES);
     const status = transition(row.kind, action, row.status);
     // Maker-Approver separation: preparing a request disqualifies you from approving it.
-    if (action !== 'review' && row.maker_id === actor.id) throw new AppError('The maker of a request cannot also approve or reject it. Another approver must decide.', 403);
+    if (action !== 'review' && row.maker_id === actor.id) throw new AppError('The maker of a request cannot also approve or reject it. Another Approver must decide.', 403);
     const at = new Date().toISOString();
     if (action === 'review') store.run('UPDATE requests SET status = ?, updated_at = ? WHERE id = ?', status, at, id);
     else store.run('UPDATE requests SET status = ?, approver_id = ?, approver_name = ?, decided_at = ?, decision_remarks = ?, updated_at = ? WHERE id = ?', status, actor.id, actor.fullName, at, value.remarks, at, id);
-    const detail = { approve: actor.role === 'signatory' ? `Approved by ${actor.fullName}` : `Approval recorded - printed form signed by ${row.final_approver}`, reject: 'Request rejected' }[action];
+    const detail = { approve: `Approved by ${actor.fullName}`, reject: 'Request rejected' }[action];
     store.log(actor, action, 'request', id, { status, detail: value.remarks ? `${detail} - ${value.remarks}` : detail });
     return getRequest(store, actor, id);
   });
@@ -264,7 +264,7 @@ export function cancelRequest(store, actor, id, input) {
 // Review feedback. A comment is an immutable audit entry: it is visible to the maker, it is
 // part of the permanent history, and it changes nothing about the request itself. This is how
 // a reviewer raises a discrepancy without touching the maker's figures.
-export const COMMENT_ROLES = [...DECIDER_ROLES, 'maker', 'requester'];
+export const COMMENT_ROLES = ['admin', 'approver', 'signatory', 'maker', 'requester'];
 export function addComment(store, actor, id, input) {
   permit(actor, COMMENT_ROLES);
   const value = commentSchema.parse(input);

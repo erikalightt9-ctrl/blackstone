@@ -536,7 +536,7 @@ function paymentCard(payment) {
       ${tile('Cancelled', payment.count.cancelled, money(payment.amount.cancelled), ['payment', 'cancelled'])}
       ${tile('Rejected', payment.count.rejected, money(payment.amount.rejected), ['payment', 'rejected'])}
     </div>
-    ${moduleFoot('Maker prepares \u2192 signed on paper \u2192 releaser records and releases', 'payment')}
+    ${moduleFoot('Maker prepares \u2192 Approver approves \u2192 Releaser releases', 'payment')}
   </section>`;
 }
 function pettyCashCard(pettyCash) {

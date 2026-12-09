@@ -492,9 +492,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     console.log(`${store.config().companyName || DEFAULT_CONFIG.companyName} - Financial Monitoring is running at ${origin}`);
     if (!store.get('SELECT COUNT(*) AS n FROM users').n) console.log(`One-time setup code: ${setupToken}\nOpen the application to create the first administrator account.`);
   });
-  // On a machine with a task scheduler, backups are a scheduled task and this stays off. On a
-  // container host there is no scheduler, so the service takes its own - as a separate child
-  // process, so a failed backup can never take the service down with it.
+  // The service takes its own backups (start-service.cmd and containers set the interval; with
+  // R2 connected it defaults to hourly) - as a separate child process, so a failed backup can
+  // never take the service down with it.
   const everyMinutes = Number(process.env.FR_BACKUP_EVERY_MINUTES ?? (r2.configured ? 60 : 0));
   let backupTimer = null;
   if (everyMinutes > 0) {

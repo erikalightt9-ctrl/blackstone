@@ -26,6 +26,9 @@ rem database does not survive that disk. Point this at OneDrive, a network share
 rem drive, then uncomment it.
 rem set FR_BACKUP_COPY_TO=D:\Backups\FinancialMonitoring
 
+rem A verified backup every hour, taken by the service itself (and copied to R2 when set).
+if "%FR_BACKUP_EVERY_MINUTES%"=="" set FR_BACKUP_EVERY_MINUTES=60
+
 echo Starting Financial Monitoring
 echo   canonical address : %FR_ORIGIN%
 echo   also answering to : %FR_EXTRA_ORIGINS%

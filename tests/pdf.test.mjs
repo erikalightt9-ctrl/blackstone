@@ -49,7 +49,7 @@ test('a released request prints the check details and the releaser, never the sy
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   const withPayment = releasePayment(store, actors.releaser, request.id, {
     method: 'Check', bank: 'BDO Unibank', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850,
     payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro courier', remarks: '',

@@ -1,9 +1,10 @@
 // The single source of truth for request status. Every state change goes through
 // `transition`, so no route can invent a status or skip a step.
 //
-// The flow is deliberately short. Two people move a request:
-//   Maker             prepares it and submits it
-//   Approver/Releaser approves it, then releases the payment or disburses the cash
+// The flow is deliberately short. Three people move a request:
+//   Maker     prepares it and submits it
+//   Approver  approves or rejects it (the only role that can)
+//   Releaser  then releases the payment or disburses the cash
 // Final approval is a physical signature on the printed form, not a step in this system;
 // the selected final approver's name is printed in the PDF's signature block.
 import { DECIDER_ROLES } from './defaults.mjs';

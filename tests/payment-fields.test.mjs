@@ -16,7 +16,7 @@ const release = overrides => ({
 const approved = (store, overrides = {}) => {
   const request = draftPayment(store, overrides);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   return request;
 };
 

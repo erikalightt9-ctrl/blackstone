@@ -51,14 +51,16 @@ export const DEFAULT_CATEGORIES = [
 
 export const ROLES = ['admin', 'maker', 'requester', 'signatory', 'approver', 'viewer'];
 // The final approvers - Demry Cheng and Vicente Cheng by default - sign the printed form and
-// need no account here. A "Releaser" is the member of staff who records that signed
-// approval in the system and then releases the payment or disburses the cash.
+// need no account here. Only an "Approver" approves or rejects a request in the system; a
+// "Releaser" then releases the payment or disburses the cash.
 //
 // The stored id of a Releaser is 'approver', from before the two were separate. The "Approver"
 // role is therefore 'signatory': it approves or rejects requests in the system and never moves
 // money, so it is absent from the release, fund, bank and payables roles.
 export const ROLE_LABELS = { admin: 'Administrator / Releaser', maker: 'Maker', requester: 'Requester', signatory: 'Approver', approver: 'Releaser', viewer: 'Viewer' };
-export const DECIDER_ROLES = ['admin', 'approver', 'signatory'];
+// Only the Approver decides a request. The Administrator and the Releaser wait for that
+// approval before they can release or disburse; they can still cancel.
+export const DECIDER_ROLES = ['signatory'];
 // A Requester files payment and petty cash requests and nothing else. They are a Maker without
 // the passbook: deliberately absent from BANK_RECORD_ROLES below, and from the fund roles, so
 // they never see the bank accounts or what is in the petty cash box.

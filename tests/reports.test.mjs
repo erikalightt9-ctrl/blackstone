@@ -12,7 +12,7 @@ function seeded() {
   setOpeningBalance(store, actors.admin, { entryDate: '2026-09-01', amount: 50000, source: '', remarks: 'Opening' });
   const paid = draftPayment(store);
   submitRequest(store, actors.maker, paid.id);
-  decideRequest(store, actors.approver, paid.id, 'approve', {});
+  decideRequest(store, actors.signatory, paid.id, 'approve', {});
   releasePayment(store, actors.releaser, paid.id, { method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850, payee: 'Metro', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro', remarks: '' });
 
   const pending = draftPayment(store, { requestedBy: 'Ben Maker', dateRequested: '2026-09-22' });
@@ -23,7 +23,7 @@ function seeded() {
 
   const cash = draftPettyCash(store);
   submitRequest(store, actors.maker, cash.id);
-  decideRequest(store, actors.approver, cash.id, 'approve', {});
+  decideRequest(store, actors.signatory, cash.id, 'approve', {});
   disburse(store, actors.releaser, cash.id, { entryDate: '2026-09-21', receivedBy: 'Ana', remarks: '' });
 
   const replenishment = createReplenishment(store, actors.releaser, { entryDate: '2026-09-30', amount: 3500, source: 'BDO', remarks: '' });
@@ -155,7 +155,7 @@ test('search filters on every field the specification lists', () => {
   assert.equal(find({ checkNumber: '00123' }).length, 1);
   assert.equal(find({ paymentStatus: 'paid' }).length, 2, 'paid and disbursed both count as settled');
   assert.equal(find({ paymentStatus: 'unpaid' }).length, 1);
-  assert.equal(find({ approver: 'Carla' }).length, 2, 'the cancelled draft was never approved by anyone');
+  assert.equal(find({ approver: 'Gina' }).length, 2, 'the cancelled draft was never approved by anyone');
   assert.equal(find({ approver: 'VICENTE' }).length, 4, 'the final approver is searchable too');
   assert.equal(find({ categoryId: categoryId(store, 'TRANSPORTATION') }).length, 1);
   assert.equal(find({ minAmount: 1000 }).length, 1);

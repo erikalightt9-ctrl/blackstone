@@ -60,6 +60,7 @@ test('a complete payment request travels the whole API, including both PDF copie
   const maker = await account(server, { username: 'maker1', fullName: 'Ana Maker', email: 'maker1@example.test', role: 'maker' }, admin);
   const approver = await account(server, { username: 'approver1', fullName: 'Carla Approver', email: 'approver1@example.test', role: 'approver' }, admin);
   const releaser = await account(server, { username: 'releaser1', fullName: 'Dina Releaser', email: 'releaser1@example.test', role: 'approver' }, admin);
+  const signatory = await account(server, { username: 'signatory1', fullName: 'Gina Signatory', role: 'signatory' }, admin);
 
   const bootstrap = (await json(await raw('/api/bootstrap', maker.auth))).body;
   assert.equal(bootstrap.config.defaultFinalApprover, 'Demry Cheng');
@@ -81,7 +82,9 @@ test('a complete payment request travels the whole API, including both PDF copie
   assert.equal((await raw(`/api/requests/${id}/approve`, { method: 'POST', ...maker.auth, body: {} })).status, 403);
   assert.equal((await raw(`/api/requests/${id}/submit`, { method: 'POST', ...maker.auth, body: {} })).status, 200);
   assert.equal((await raw(`/api/requests/${id}/submit`, { method: 'POST', ...maker.auth, body: {} })).status, 409, 'the workflow refuses a repeat');
-  assert.equal((await raw(`/api/requests/${id}/approve`, { method: 'POST', ...approver.auth, body: { remarks: 'Verified' } })).status, 200);
+  assert.equal((await raw(`/api/requests/${id}/approve`, { method: 'POST', ...approver.auth, body: { remarks: 'Verified' } })).status, 403, 'a releaser cannot approve');
+  assert.equal((await raw(`/api/requests/${id}/approve`, { method: 'POST', ...admin.auth, body: {} })).status, 403, 'nor can the administrator');
+  assert.equal((await raw(`/api/requests/${id}/approve`, { method: 'POST', ...signatory.auth, body: { remarks: 'Verified' } })).status, 200);
   assert.equal((await raw(`/api/requests/${id}/record-payment`, { method: 'POST', ...approver.auth, body: {} })).status, 404, 'the separate record-payment step is gone');
 
   const releaseBody = { method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 500, payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Supplier courier', remarks: '' };
@@ -113,6 +116,7 @@ test('the petty cash fund, ledger and replenishment run over HTTP', async t => {
   const maker = await account(server, { username: 'maker1', fullName: 'Ana Maker', email: 'maker1@example.test', role: 'maker' }, admin);
   const approver = await account(server, { username: 'approver1', fullName: 'Carla Approver', email: 'approver1@example.test', role: 'approver' }, admin);
   const releaser = await account(server, { username: 'releaser1', fullName: 'Dina Releaser', email: 'releaser1@example.test', role: 'approver' }, admin);
+  const signatory = await account(server, { username: 'signatory1', fullName: 'Gina Signatory', role: 'signatory' }, admin);
   const categories = (await json(await raw('/api/categories', maker.auth))).body;
   const transport = categories.find(c => c.code === 'TRANSPORTATION');
 
@@ -125,7 +129,7 @@ test('the petty cash fund, ledger and replenishment run over HTTP', async t => {
   } }))).body;
   assert.equal(request.number, 'PCR-2026-000001');
   await raw(`/api/requests/${request.id}/submit`, { method: 'POST', ...maker.auth, body: {} });
-  await raw(`/api/requests/${request.id}/approve`, { method: 'POST', ...approver.auth, body: {} });
+  await raw(`/api/requests/${request.id}/approve`, { method: 'POST', ...signatory.auth, body: {} });
   assert.equal((await json(await raw('/api/petty-cash', admin.auth))).body.balance, 50000, 'approval alone moves no cash');
   const disbursed = await json(await raw(`/api/requests/${request.id}/disburse`, { method: 'POST', ...releaser.auth, body: { entryDate: '2026-09-21', receivedBy: 'Ana Maker', remarks: '' } }));
   assert.equal(disbursed.body.status, 'disbursed');
@@ -223,6 +227,7 @@ test('a bill travels the payables API: record, attach, pay down, list, report an
   const admin = await account(server, { username: 'admin' });
   const maker = await account(server, { username: 'maker1', fullName: 'Ana Maker', role: 'maker' }, admin);
   const requester = await account(server, { username: 'req1', fullName: 'Fay Requester', role: 'requester' }, admin);
+  const signatory = await account(server, { username: 'signatory1', fullName: 'Gina Signatory', role: 'signatory' }, admin);
   const utilities = store.get("SELECT id FROM categories WHERE code = 'UTILITIES'").id;
 
   const created = await json(await raw('/api/payables', { method: 'POST', ...maker.auth, body: {
@@ -253,7 +258,7 @@ test('a bill travels the payables API: record, attach, pay down, list, report an
   assert.equal(request.body.payableId, id);
   await raw(`/api/requests/${request.body.id}/documents`, { method: 'POST', ...maker.auth, body: { name: 'bill.pdf', mime: 'application/pdf', content: Buffer.from('%PDF-1.4 bill').toString('base64') } });
   await raw(`/api/requests/${request.body.id}/submit`, { method: 'POST', ...maker.auth, body: {} });
-  await raw(`/api/requests/${request.body.id}/approve`, { method: 'POST', ...admin.auth, body: {} });
+  await raw(`/api/requests/${request.body.id}/approve`, { method: 'POST', ...signatory.auth, body: {} });
   const tooMuch = await raw(`/api/requests/${request.body.id}/release`, { method: 'POST', ...admin.auth, body: {
     method: 'Cash', bank: '', checkNumber: '', checkDate: '', amount: 1200.01, payee: 'Meralco', datePrepared: '2026-01-06', dateReleased: '2026-01-06', receivedBy: 'Meralco', remarks: '',
   } });
@@ -305,6 +310,7 @@ test('a transfer is verified and released over the API, and every user gets the 
   await raw('/api/setup', { method: 'POST', body: { token: 'test-only-setup-code', username: 'admin', fullName: 'System Administrator', email: 'admin@example.test', password: 'strong-test-password' } });
   const admin = await account(server, { username: 'admin' });
   const maker = await account(server, { username: 'maker1', fullName: 'Ana Maker', email: 'maker1@example.test', role: 'requester' }, admin);
+  const signatory = await account(server, { username: 'signatory1', fullName: 'Gina Signatory', role: 'signatory' }, admin);
   const bootstrap = (await json(await raw('/api/bootstrap', maker.auth))).body;
   assert.ok(bootstrap.requestCurrencies.some(c => c.code === 'USD'), 'a requester can choose a currency');
   assert.equal(bootstrap.requestCurrencies[0].code, 'PHP', 'pesos first');
@@ -317,7 +323,7 @@ test('a transfer is verified and released over the API, and every user gets the 
   assert.equal((await raw(`/api/requests/${id}/submit`, { method: 'POST', ...maker.auth, body: {} })).status, 400, 'no document yet');
   await raw(`/api/requests/${id}/documents`, { method: 'POST', ...maker.auth, body: { name: 'a.pdf', mime: 'application/pdf', content: Buffer.from('%PDF-1.4').toString('base64') } });
   assert.equal((await raw(`/api/requests/${id}/submit`, { method: 'POST', ...maker.auth, body: {} })).status, 200);
-  await raw(`/api/requests/${id}/approve`, { method: 'POST', ...admin.auth, body: {} });
+  await raw(`/api/requests/${id}/approve`, { method: 'POST', ...signatory.auth, body: {} });
   const body = { method: 'Bank Transfer', bank: 'BDO', checkNumber: '', checkDate: '', amount: 100, payee: 'Acme', datePrepared: '2026-09-28', dateReleased: '2026-09-28', receivedBy: 'Acme', remarks: '' };
   assert.equal((await raw(`/api/requests/${id}/release`, { method: 'POST', ...admin.auth, body })).status, 409, 'not before verification');
   assert.equal((await raw(`/api/requests/${id}/verify-bank`, { method: 'POST', ...maker.auth, body: {} })).status, 403);

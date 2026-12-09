@@ -13,7 +13,7 @@ function openFund(store, amount = 50000) {
 function approvedPettyCash(store, overrides = {}) {
   const request = draftPettyCash(store, overrides);
   submitRequest(store, actors.maker, request.id);
-  return decideRequest(store, actors.approver, request.id, 'approve', {});
+  return decideRequest(store, actors.signatory, request.id, 'approve', {});
 }
 
 test('the fund opens once and only an administrator may open it', () => {

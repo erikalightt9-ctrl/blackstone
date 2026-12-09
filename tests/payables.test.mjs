@@ -37,7 +37,7 @@ function payThrough(store, payable, amount, released = amount) {
   const request = requestFor(store, payable, amount);
   attachDocument(store, request.id);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   verifyBankDetails(store, actors.releaser, request.id);
   releasePayment(store, actors.releaser, request.id, {
     method: 'Bank Transfer', bank: 'BDO', checkNumber: '', checkDate: '', amount: released, payee: payable.supplier,

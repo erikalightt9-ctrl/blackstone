@@ -56,7 +56,7 @@ test('comments are permanent and survive into the history', () => {
   const request = draftPayment(store);
   addComment(store, actors.approver, request.id, { text: 'Checked against the budget.' });
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   const final = getRequest(store, actors.admin, request.id);
   assert.deepEqual(final.history.map(h => h.action), ['create', 'attach', 'comment', 'submit', 'approve']);
   assert.equal(final.comments.length, 1, 'the comment stays with the request after approval');
@@ -86,7 +86,7 @@ test('a maker is never offered the decision on their own request', () => {
   const own = getRequest(store, actors.admin, request.id);
   assert.ok(!own.actions.includes('approve'), 'the preparer is not offered approval, whatever their role');
   assert.ok(!own.actions.includes('reject'));
-  assert.ok(getRequest(store, actors.approver, request.id).actions.includes('approve'), 'another approver is');
+  assert.ok(getRequest(store, actors.signatory, request.id).actions.includes('approve'), 'the Approver is');
   store.close();
 });
 

@@ -11,7 +11,7 @@ import { runReport, reportsFor } from '../src/reports.mjs';
 function cashOut(store, date, amount) {
   const request = draftPettyCash(store, { dateRequested: date, lines: [{ particulars: 'Taxi', quantity: 1, unitAmount: amount, categoryId: categoryId(store, 'TRANSPORTATION') }] });
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   disburse(store, actors.releaser, request.id, { entryDate: date, receivedBy: 'Ana', remarks: '' });
   return request;
 }
@@ -121,7 +121,7 @@ test('the dashboard carries payables, alerts and the expense breakdown by catego
   const store = bills();
   const paid = draftPayment(store);
   submitRequest(store, actors.maker, paid.id);
-  decideRequest(store, actors.approver, paid.id, 'approve', {});
+  decideRequest(store, actors.signatory, paid.id, 'approve', {});
   releasePayment(store, actors.releaser, paid.id, { method: 'Cash', bank: '', checkNumber: '', checkDate: '', amount: 850, payee: 'Metro', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro', remarks: '' });
 
   const board = dashboard(store, actors.admin);

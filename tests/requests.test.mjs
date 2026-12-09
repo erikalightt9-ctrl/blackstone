@@ -70,11 +70,12 @@ test('the maker of a request can never approve or reject it', () => {
   const store = newStore();
   const request = draftPayment(store, {}, actors.admin);
   submitRequest(store, actors.admin, request.id);
-  assert.throws(() => decideRequest(store, actors.admin, request.id, 'approve', {}), /maker of a request cannot also approve/);
-  assert.throws(() => decideRequest(store, actors.admin, request.id, 'reject', {}), /cannot also approve/);
-  const approved = decideRequest(store, actors.approver, request.id, 'approve', { remarks: 'Checked against the quotation' });
+  // The administrator may not decide at all; an Approver who prepared it may not either (see approver-role tests).
+  assert.throws(() => decideRequest(store, actors.admin, request.id, 'approve', {}), /permission/);
+  assert.throws(() => decideRequest(store, actors.admin, request.id, 'reject', {}), /permission/);
+  const approved = decideRequest(store, actors.signatory, request.id, 'approve', { remarks: 'Checked against the quotation' });
   assert.equal(approved.status, 'approved');
-  assert.equal(approved.approver.name, 'Carla Approver');
+  assert.equal(approved.approver.name, 'Gina Signatory');
   store.close();
 });
 
@@ -91,7 +92,7 @@ test('the full payment request flow records a complete history', () => {
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   const paid = releasePayment(store, actors.releaser, request.id, {
     method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850,
     payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23',
@@ -111,7 +112,7 @@ test('a payment may not exceed the approved total and can only be released once'
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   const details = {
     method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850,
     payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23',
@@ -128,7 +129,7 @@ test('a check payment demands a check number and date', () => {
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   const base = { bank: 'BDO', amount: 850, payee: 'Metro', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro', remarks: '' };
   assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...base, method: 'Check', checkNumber: '', checkDate: '' }), /check number and check date/);
   assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...base, method: 'Bank Transfer', checkNumber: '', checkDate: '' }), /names no bank account/);
@@ -146,10 +147,10 @@ test('the named approvers are signatories, not users: the system only records th
   }
   const request = draftPayment(store, { finalApprover: 'Vicente Cheng' });
   submitRequest(store, actors.maker, request.id);
-  const approved = decideRequest(store, actors.approver, request.id, 'approve', {});
+  const approved = decideRequest(store, actors.signatory, request.id, 'approve', {});
   assert.equal(approved.finalApprover, 'Vicente Cheng', 'the signatory on the form');
-  assert.equal(approved.approver.name, 'Carla Approver', 'the member of staff who recorded the signature');
-  assert.match(approved.history.at(-1).detail, /Approval recorded - printed form signed by Vicente Cheng/);
+  assert.equal(approved.approver.name, 'Gina Signatory', 'the Approver who approved it in the system');
+  assert.match(approved.history.at(-1).detail, /Approved by Gina Signatory/);
   store.close();
 });
 
@@ -157,7 +158,7 @@ test('cancellation preserves the record, its reason and its previous status', ()
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   const cancelled = cancelRequest(store, actors.approver, request.id, { reason: 'Supplier withdrew the quotation' });
   assert.equal(cancelled.status, 'cancelled');
   assert.equal(cancelled.statusLabel, 'CANCELLED');
@@ -216,7 +217,7 @@ test('petty cash actions are refused on a payment request and the reverse', () =
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.approver, request.id, 'approve', {});
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
   assert.throws(() => releasePayment(store, actors.releaser, 'missing-id', { method: 'Cash', bank: '', checkNumber: '', checkDate: '', amount: 1, payee: 'x', datePrepared: '2026-09-22', dateReleased: '2026-09-22', receivedBy: 'x', remarks: '' }), /not found/i);
   store.close();
 });
