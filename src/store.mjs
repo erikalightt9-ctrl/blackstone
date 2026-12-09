@@ -47,13 +47,43 @@ CREATE INDEX IF NOT EXISTS line_category ON request_lines(category_id);
 CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id), name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, uploaded_by TEXT NOT NULL, uploaded_at TEXT NOT NULL, content BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS document_request ON documents(request_id);
 
-CREATE TABLE IF NOT EXISTS payments (
-  id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE REFERENCES requests(id), method TEXT NOT NULL,
+-- One row per check or transfer paid against a Payment Request. A request may be paid by
+-- several, post-dated ones included, under the same request number. A check is prepared,
+-- then released; it is never deleted, and a cancelled one stays on file with its reason.
+CREATE TABLE IF NOT EXISTS payment_releases (
+  id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id), position INTEGER NOT NULL,
+  status TEXT NOT NULL, method TEXT NOT NULL,
   bank TEXT NOT NULL DEFAULT '', check_number TEXT NOT NULL DEFAULT '', check_date TEXT NOT NULL DEFAULT '',
-  amount_cents INTEGER NOT NULL, payee TEXT NOT NULL, date_prepared TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL, payee TEXT NOT NULL, date_prepared TEXT NOT NULL, prepared_by TEXT NOT NULL,
   date_released TEXT NOT NULL DEFAULT '', released_by TEXT NOT NULL DEFAULT '', received_by TEXT NOT NULL DEFAULT '',
-  remarks TEXT NOT NULL DEFAULT '', recorded_by TEXT NOT NULL, recorded_at TEXT NOT NULL
+  remarks TEXT NOT NULL DEFAULT '', recorded_by TEXT NOT NULL, recorded_at TEXT NOT NULL,
+  previous_status TEXT, cancelled_by TEXT, cancelled_at TEXT, cancel_reason TEXT NOT NULL DEFAULT '',
+  replaces_id TEXT REFERENCES payment_releases(id)
 );
+CREATE INDEX IF NOT EXISTS payment_release_request ON payment_releases(request_id);
+
+-- Money that came back on a Payment Request (a refund from the payee, a returned transfer),
+-- each with the document that proves it. Never edited, never deleted.
+CREATE TABLE IF NOT EXISTS payment_refunds (
+  id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id), amount_cents INTEGER NOT NULL,
+  date_received TEXT NOT NULL, reference TEXT NOT NULL, remarks TEXT NOT NULL DEFAULT '', document_id TEXT NOT NULL,
+  recorded_by TEXT NOT NULL, recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payment_refund_request ON payment_refunds(request_id);
+
+-- Liquidation of the money released on a request: its review state, and each expense with
+-- its receipt. An expense entered by mistake is struck out (removed_at), never deleted.
+CREATE TABLE IF NOT EXISTS liquidations (
+  request_id TEXT PRIMARY KEY REFERENCES requests(id), status TEXT NOT NULL,
+  submitted_by TEXT, submitted_at TEXT, reviewed_by TEXT, reviewed_at TEXT, review_remarks TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS liquidation_expenses (
+  id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES requests(id), expense_date TEXT NOT NULL, description TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL, receipt_id TEXT NOT NULL, recorded_by TEXT NOT NULL, recorded_at TEXT NOT NULL,
+  removed_by TEXT, removed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS liquidation_expense_request ON liquidation_expenses(request_id);
 
 CREATE TABLE IF NOT EXISTS replenishments (
   id TEXT PRIMARY KEY, number TEXT NOT NULL UNIQUE, status TEXT NOT NULL, amount_cents INTEGER NOT NULL,
@@ -133,7 +163,16 @@ CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit BEGIN SELECT
 CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger BEGIN SELECT RAISE(ABORT, 'Petty cash ledger entries cannot be edited. Record a separate reversal.'); END;
 CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger BEGIN SELECT RAISE(ABORT, 'Petty cash ledger entries cannot be deleted. Record a separate reversal.'); END;
 CREATE TRIGGER IF NOT EXISTS request_no_delete BEFORE DELETE ON requests BEGIN SELECT RAISE(ABORT, 'Financial requests are never deleted. Cancel the request instead.'); END;
-CREATE TRIGGER IF NOT EXISTS payment_no_delete BEFORE DELETE ON payments BEGIN SELECT RAISE(ABORT, 'Payment records cannot be deleted.'); END;
+CREATE TRIGGER IF NOT EXISTS liquidation_no_delete BEFORE DELETE ON liquidations BEGIN SELECT RAISE(ABORT, 'Liquidation records cannot be deleted.'); END;
+CREATE TRIGGER IF NOT EXISTS liquidation_expense_no_delete BEFORE DELETE ON liquidation_expenses BEGIN SELECT RAISE(ABORT, 'Liquidation expenses cannot be deleted. Remove them instead, which keeps them on file.'); END;
+CREATE TRIGGER IF NOT EXISTS liquidation_expense_locked BEFORE UPDATE OF request_id, expense_date, description, amount_cents, receipt_id, recorded_by, recorded_at ON liquidation_expenses
+BEGIN SELECT RAISE(ABORT, 'A liquidation expense cannot be edited. Remove it and add it again.'); END;
+CREATE TRIGGER IF NOT EXISTS payment_refund_no_delete BEFORE DELETE ON payment_refunds BEGIN SELECT RAISE(ABORT, 'Refund records cannot be deleted.'); END;
+CREATE TRIGGER IF NOT EXISTS payment_refund_no_update BEFORE UPDATE ON payment_refunds BEGIN SELECT RAISE(ABORT, 'Refund records cannot be edited. Record a correction separately.'); END;
+CREATE TRIGGER IF NOT EXISTS payment_release_no_delete BEFORE DELETE ON payment_releases BEGIN SELECT RAISE(ABORT, 'Check and payment records cannot be deleted. Cancel the check instead.'); END;
+-- What a check paid never changes once it is released: a wrong one is cancelled and replaced.
+CREATE TRIGGER IF NOT EXISTS payment_release_locked BEFORE UPDATE OF method, bank, check_number, check_date, amount_cents, payee, request_id ON payment_releases
+  BEGIN SELECT RAISE(ABORT, 'A released check cannot be changed. Cancel it and issue a replacement.') WHERE OLD.status <> 'prepared'; END;
 CREATE TRIGGER IF NOT EXISTS bank_no_delete BEFORE DELETE ON bank_records BEGIN SELECT RAISE(ABORT, 'Bank records are never deleted. Void the entry instead, which keeps it on file.'); END;
 CREATE TRIGGER IF NOT EXISTS payable_no_delete BEFORE DELETE ON payables BEGIN SELECT RAISE(ABORT, 'Bills are never deleted. Void the bill instead, which keeps it on file.'); END;
 CREATE TRIGGER IF NOT EXISTS replenishment_no_delete BEFORE DELETE ON replenishments BEGIN SELECT RAISE(ABORT, 'Replenishment records cannot be deleted.'); END;
@@ -194,6 +233,7 @@ export class Store {
     // object to close it - on Windows that locks the file against the very restore that
     // would fix it.
     try {
+      this.migratePayments();
       this.seedCurrencies(seededAt);
       this.migrateBankAccounts(seededAt);
     } catch (error) {
@@ -204,6 +244,41 @@ export class Store {
 
   // Written once, when the table is new. Unlike the categories these are not topped up on
   // every start, so a currency an administrator removes stays removed instead of returning.
+  // Before a request could be paid by several checks, each had one row in "payments". Those
+  // rows are carried into payment_releases as released checks, once, and the old table is kept
+  // under a new name so nothing is lost. "payments" then becomes a view with one row per
+  // request: what its released, uncancelled checks add up to, which is what reports, search
+  // and the payables register read.
+  migratePayments() {
+    const kind = this.db.prepare("SELECT type FROM sqlite_master WHERE name = 'payments'").get()?.type;
+    if (kind === 'table') {
+      this.db.exec('BEGIN');
+      try {
+        this.db.exec(`INSERT INTO payment_releases(id, request_id, position, status, method, bank, check_number, check_date, amount_cents, payee,
+            date_prepared, prepared_by, date_released, released_by, received_by, remarks, recorded_by, recorded_at)
+          SELECT id, request_id, 1, CASE WHEN date_released <> '' THEN 'released' ELSE 'prepared' END, method, bank, check_number, check_date, amount_cents, payee,
+            date_prepared, recorded_by, date_released, released_by, received_by, remarks, recorded_by, recorded_at
+          FROM payments WHERE id NOT IN (SELECT id FROM payment_releases)`);
+        this.db.exec('DROP TRIGGER IF EXISTS payment_no_delete');
+        this.db.exec('ALTER TABLE payments RENAME TO payments_before_checks');
+        this.db.exec("CREATE TRIGGER IF NOT EXISTS payments_before_checks_no_delete BEFORE DELETE ON payments_before_checks BEGIN SELECT RAISE(ABORT, 'Payment records cannot be deleted.'); END");
+        this.db.exec('COMMIT');
+      } catch (error) {
+        this.db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+    if (kind !== 'view') {
+      this.db.exec(`CREATE VIEW IF NOT EXISTS payments AS
+        SELECT request_id, MIN(id) AS id, CASE WHEN COUNT(*) = 1 THEN MAX(method) ELSE 'Multiple' END AS method,
+          GROUP_CONCAT(NULLIF(bank, ''), ', ') AS bank, GROUP_CONCAT(NULLIF(check_number, ''), ', ') AS check_number,
+          MAX(check_date) AS check_date, SUM(amount_cents) AS amount_cents, MAX(payee) AS payee, MIN(date_prepared) AS date_prepared,
+          MAX(date_released) AS date_released, GROUP_CONCAT(DISTINCT released_by) AS released_by, GROUP_CONCAT(DISTINCT received_by) AS received_by,
+          '' AS remarks, MAX(recorded_by) AS recorded_by, MAX(recorded_at) AS recorded_at, COUNT(*) AS check_count
+        FROM payment_releases WHERE status = 'released' GROUP BY request_id`);
+    }
+  }
+
   seedCurrencies(at) {
     if (this.get('SELECT COUNT(*) AS n FROM currencies').n) return;
     const insert = this.db.prepare('INSERT OR IGNORE INTO currencies(code, name, symbol, decimals, active, created_at) VALUES(?, ?, ?, ?, 1, ?)');

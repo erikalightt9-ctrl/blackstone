@@ -231,20 +231,33 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
   page.text(right - 12, y - 13, peso(request.total), { size: 13, bold: true, align: 'right', color: BRAND });
   y -= 46;
 
-  if (request.payment) {
-    room(96);
-    const p = request.payment;
-    page.text(MARGIN, y, 'PAYMENT / CHECK DETAILS', { size: 8, bold: true, color: { r: 0.42, g: 0.42, b: 0.42 } });
-    y -= 16;
-    const details = [['Payment Method', p.method], ['Bank', p.bank || '-'], ['Check No.', p.checkNumber || '-'], ['Check Date', p.checkDate || '-'],
-      ['Amount Paid', peso(p.amount)], ['Date Prepared', p.datePrepared], ['Date Released', p.dateReleased || 'Not yet released'], ['Received By', p.receivedBy || '-']];
-    for (let i = 0; i < details.length; i += 4) {
-      details.slice(i, i + 4).forEach(([label, value], offset) => {
-        const x = MARGIN + offset * 129;
-        page.text(x, y, label, { size: 7.5, color: { r: 0.45, g: 0.45, b: 0.45 } });
-        page.text(x, y - 11, wrap(value, 9, 120, true)[0], { size: 9, bold: true });
+  // Every check or transfer under the request, one line each, then what is left to pay.
+  if (request.checks?.length) {
+    const grey = { r: 0.45, g: 0.45, b: 0.45 };
+    room(60);
+    page.text(MARGIN, y, 'CHECKS / PAYMENTS', { size: 8, bold: true, color: { r: 0.42, g: 0.42, b: 0.42 } });
+    y -= 14;
+    const columns = [['#', 0], ['Method / Bank', 18], ['Check No.', 128], ['Check Date', 198], ['Released', 262], ['Received By', 326], ['Status', 416]];
+    for (const [label, x] of columns) page.text(MARGIN + x, y, label, { size: 7.5, color: grey });
+    page.text(right, y, 'Amount', { size: 7.5, color: grey, align: 'right' });
+    y -= 12;
+    for (const check of request.checks) {
+      room(16);
+      const cells = [String(check.number), [check.method, check.bank].filter(Boolean).join(' - '), check.checkNumber || '-', check.checkDate || '-',
+        check.dateReleased || '-', check.receivedBy || '-', check.statusLabel];
+      cells.forEach((value, index) => {
+        const [, x] = columns[index];
+        const width = (columns[index + 1]?.[1] ?? 480) - x - 6;
+        page.text(MARGIN + x, y, wrap(value, 8.5, width, true)[0], { size: 8.5 });
       });
-      y -= 28;
+      page.text(right, y, peso(check.amount), { size: 8.5, bold: true, align: 'right' });
+      y -= 13;
+    }
+    const summary = request.paymentSummary;
+    if (summary) {
+      y -= 2;
+      page.text(MARGIN, y, `Approved ${peso(summary.approved)}   |   Released ${peso(summary.released)}   |   Remaining ${peso(summary.remaining)}`, { size: 8.5, bold: true });
+      y -= 14;
     }
     y -= 6;
   }

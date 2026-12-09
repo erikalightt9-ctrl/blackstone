@@ -53,7 +53,7 @@ test('the payment register lists every payment request with its check details', 
   const settled = report.rows.find(row => row.number === 'PR-2026-000001');
   assert.equal(settled.checkNumber, '0012345');
   assert.equal(settled.released, '2026-09-23');
-  assert.equal(settled.status, 'Released');
+  assert.equal(settled.status, 'Fully Released');
   assert.equal(report.rows.find(row => row.status === 'CANCELLED').amount, 850);
   store.close();
 });

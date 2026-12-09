@@ -85,13 +85,13 @@ test('the fund cannot be overdrawn', () => {
   store.close();
 });
 
-test('cancelling a disbursed request does not silently restore the fund; a return does', () => {
+test('only the Administrator cancels a disbursed request; that restores nothing, a return does', () => {
   const store = newStore();
   openFund(store, 50000);
   const request = approvedPettyCash(store);
   disburse(store, actors.releaser, request.id, { entryDate: '2026-09-21', receivedBy: 'Ana Maker', remarks: '' });
-  const cancelled = cancelRequest(store, actors.approver, request.id, { reason: 'Trip was called off' });
-  assert.equal(cancelled.status, 'cancelled');
+  assert.throws(() => cancelRequest(store, actors.approver, request.id, { reason: 'Trip was called off' }), /only the Administrator/);
+  const cancelled = cancelRequest(store, actors.admin, request.id, { reason: 'Trip was called off' });
   assert.equal(cancelled.previousStatus, 'disbursed');
   assert.equal(balance(store), 46500, 'the balance is untouched by cancellation alone');
   assert.match(cancelled.history.at(-1).detail, /cash already released: record a return/);

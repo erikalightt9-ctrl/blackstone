@@ -5,7 +5,9 @@ import { transition, availableActions, isEditable, isFinanciallyLocked, isTermin
 test('a payment request runs Draft to Released in three moves', () => {
   assert.equal(transition('payment', 'submit', 'draft'), 'submitted');
   assert.equal(transition('payment', 'approve', 'submitted'), 'approved');
-  assert.equal(transition('payment', 'release', 'approved'), 'paid');
+  // Releasing a check keeps the status; payments.mjs then sets Partially or Fully Released.
+  assert.equal(transition('payment', 'release', 'approved'), 'approved');
+  assert.equal(transition('payment', 'release', 'partial'), 'partial', 'another check under the same request');
   assert.throws(() => transition('payment', 'release', 'submitted'), /cannot be released/);
   assert.throws(() => transition('payment', 'approve', 'draft'), /cannot be approved/);
   assert.throws(() => transition('payment', 'submit', 'paid'), /cannot be submitted/);
@@ -30,12 +32,15 @@ test('the intermediate review and queue steps are gone', () => {
   assert.ok(!STATUSES.includes('under_review'));
   assert.ok(!STATUSES.includes('for_payment'));
   assert.ok(!STATUSES.includes('for_disbursement'));
-  assert.deepEqual(STATUSES, ['draft', 'submitted', 'approved', 'paid', 'disbursed', 'rejected', 'cancelled']);
+  assert.deepEqual(STATUSES, ['draft', 'submitted', 'approved', 'partial', 'paid', 'disbursed', 'rejected', 'cancelled']);
 });
 
-test('cancellation is reachable from every live status but never from a closed one', () => {
-  for (const status of STATUSES.filter(s => !['rejected', 'cancelled'].includes(s))) {
-    assert.equal(transition('payment', 'cancel', status), 'cancelled', status);
+test('cancellation is reachable from every live status, by the Administrator alone after approval', () => {
+  for (const status of ['draft', 'submitted', 'approved', 'partial', 'paid', 'disbursed']) assert.equal(transition('payment', 'cancel', status), 'cancelled', status);
+  for (const status of ['draft', 'submitted']) assert.ok(availableActions('payment', status, 'approver').includes('cancel'), status);
+  for (const status of ['approved', 'partial', 'paid']) {
+    assert.ok(!availableActions('payment', status, 'approver').includes('cancel'), status);
+    assert.ok(availableActions('payment', status, 'admin').includes('cancel'), status);
   }
   assert.throws(() => transition('payment', 'cancel', 'cancelled'), /cannot be cancelled/);
   assert.throws(() => transition('payment', 'cancel', 'rejected'), /cannot be cancelled/);
@@ -44,7 +49,7 @@ test('cancellation is reachable from every live status but never from a closed o
 test('only drafts are editable and approval locks the financial record permanently', () => {
   assert.ok(isEditable('draft'));
   assert.ok(!isEditable('submitted'));
-  for (const status of ['approved', 'paid', 'disbursed', 'rejected', 'cancelled']) assert.ok(isFinanciallyLocked(status), status);
+  for (const status of ['approved', 'partial', 'paid', 'disbursed', 'rejected', 'cancelled']) assert.ok(isFinanciallyLocked(status), status);
   for (const status of ['draft', 'submitted']) assert.ok(!isFinanciallyLocked(status), status);
   assert.deepEqual(STATUSES.filter(isTerminal), ['paid', 'disbursed', 'rejected', 'cancelled']);
 });
@@ -55,9 +60,10 @@ test('the maker submits and the approver does everything after that', () => {
   assert.deepEqual(availableActions('payment', 'submitted', 'approver').sort(), ['cancel', 'verify-bank'], 'a releaser waits for the Approver');
   assert.deepEqual(availableActions('payment', 'submitted', 'admin').sort(), ['cancel', 'verify-bank'], 'so does the administrator');
   assert.deepEqual(availableActions('payment', 'submitted', 'signatory').sort(), ['approve', 'reject']);
-  assert.deepEqual(availableActions('payment', 'approved', 'approver').sort(), ['cancel', 'release', 'verify-bank']);
-  assert.deepEqual(availableActions('petty_cash', 'approved', 'approver').sort(), ['cancel', 'disburse']);
-  assert.deepEqual(availableActions('petty_cash', 'disbursed', 'approver').sort(), ['cancel', 'return']);
+  assert.deepEqual(availableActions('payment', 'approved', 'approver').sort(), ['release', 'verify-bank']);
+  assert.deepEqual(availableActions('payment', 'approved', 'admin').sort(), ['cancel', 'release', 'verify-bank']);
+  assert.deepEqual(availableActions('petty_cash', 'approved', 'approver').sort(), ['disburse']);
+  assert.deepEqual(availableActions('petty_cash', 'disbursed', 'approver').sort(), ['return']);
   assert.deepEqual(availableActions('payment', 'paid', 'viewer'), []);
   assert.deepEqual(availableActions('payment', 'draft', 'viewer'), []);
   assert.throws(() => transition('payment', 'nope', 'draft'), WorkflowError);

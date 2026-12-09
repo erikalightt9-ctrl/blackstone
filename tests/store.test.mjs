@@ -40,8 +40,8 @@ test('financial requests, payments and replenishments can never be hard deleted'
   const insert = "INSERT INTO requests(id, kind, number, status, date_requested, requested_by, final_approver, maker_id, maker_name, created_at, updated_at) VALUES('r1','payment','PR-2026-000001','draft','2026-09-21','Ana','Vicente Cheng','u1','Ana Maker','x','x')";
   store.run(insert);
   assert.throws(() => store.run('DELETE FROM requests'), /never deleted/);
-  store.run("INSERT INTO payments(id, request_id, method, amount_cents, payee, date_prepared, recorded_by, recorded_at) VALUES('p1','r1','Check',1000,'Ana','2026-09-22','Tess','x')");
-  assert.throws(() => store.run('DELETE FROM payments'), /cannot be deleted/);
+  store.run("INSERT INTO payment_releases(id, request_id, position, status, method, amount_cents, payee, date_prepared, prepared_by, recorded_by, recorded_at) VALUES('p1','r1',1,'released','Check',1000,'Ana','2026-09-22','Tess','Tess','x')");
+  assert.throws(() => store.run('DELETE FROM payment_releases'), /cannot be deleted/);
   store.run("INSERT INTO replenishments(id, number, status, amount_cents, requested_by, requested_at) VALUES('rep1','PCF-2026-0001','funded',5000,'Ana','x')");
   assert.throws(() => store.run('DELETE FROM replenishments'), /cannot be deleted/);
   store.close();

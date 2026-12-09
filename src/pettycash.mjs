@@ -4,6 +4,7 @@ import { AppError, permit, found } from './errors.mjs';
 import { toCentavos, toPeso } from './money.mjs';
 import { transition } from './workflow.mjs';
 import { requestRow, getRequest } from './requests.mjs';
+import { assertNotLiquidated } from './liquidation.mjs';
 import { nextNumber } from './numbering.mjs';
 
 // The petty cash fund. Every movement appends one immutable ledger entry carrying its own
@@ -120,6 +121,7 @@ export function recordReturn(store, actor, id, input) {
   return store.transaction(() => {
     const row = pettyCashRow(store, id);
     transition('petty_cash', 'return', row.status);
+    assertNotLiquidated(store, id);
     const movements = store.get("SELECT COALESCE(SUM(out_cents), 0) AS out, COALESCE(SUM(in_cents), 0) AS returned FROM ledger WHERE request_id = ?", id);
     const amountCents = toCentavos(value.amount);
     const outstanding = movements.out - movements.returned;
@@ -127,9 +129,9 @@ export function recordReturn(store, actor, id, input) {
     if (amountCents > outstanding) throw new AppError(`Only ${toPeso(outstanding).toFixed(2)} remains outstanding on ${row.number}.`);
     const entry = appendEntry(store, {
       entryDate: value.entryDate, reference: row.number, type: 'return',
-      description: `Return / reversal - ${value.reason}`.slice(0, 400), inCents: amountCents, actor, requestId: id,
+      description: `Return / reversal - ${value.reason}${value.receivedBy ? ` - received by ${value.receivedBy}` : ''}`.slice(0, 400), inCents: amountCents, actor, requestId: id,
     });
-    store.log(actor, 'return', 'request', id, { status: row.status, detail: `Cash returned to the fund: ${value.amount.toFixed(2)} - ${value.reason}. Fund balance ${toPeso(entry.balanceCents).toFixed(2)}` });
+    store.log(actor, 'return', 'request', id, { status: row.status, detail: `Cash returned to the fund on ${value.entryDate}: ${value.amount.toFixed(2)} - ${value.reason}${value.receivedBy ? `, received by ${value.receivedBy}` : ''}. Fund balance ${toPeso(entry.balanceCents).toFixed(2)}` });
     return getRequest(store, actor, id);
   });
 }

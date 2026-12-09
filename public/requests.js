@@ -1,9 +1,11 @@
+import { createLiquidation } from './liquidation.js';
+
 // Payment Requests and Petty Cash Requests share this screen: the same list, the same
 // form and the same detail view, differing only in the actions the workflow allows.
 export function createRequestsView(ctx) {
   const { api, esc, money, amountField, readAmount, today, stamp, badge, toast, fail, openDialog, closeDialog, refresh, categoriesFor } = ctx;
   const KIND = { payment: { title: 'Payment Requests', eyebrow: 'Disbursement by check or transfer' }, petty_cash: { title: 'Petty Cash Requests', eyebrow: 'Cash released from the petty cash fund' } };
-  const ACTION_LABELS = { submit: 'Submit for approval', approve: 'Record approval', reject: 'Reject', cancel: 'Cancel request', release: 'Release payment', disburse: 'Disburse cash', return: 'Record return to fund', 'verify-bank': 'Verify bank details' };
+  const ACTION_LABELS = { submit: 'Submit for approval', approve: 'Record approval', reject: 'Reject', cancel: 'Cancel request', release: 'Add check / payment', refund: 'Record refund', disburse: 'Disburse cash', return: 'Record return to fund', 'verify-bank': 'Verify bank details' };
   const PRIMARY = new Set(['submit', 'approve', 'release', 'disburse', 'verify-bank']);
   // Methods that send money to a bank account: the account is named and then verified.
   const TRANSFER_METHODS = ['Bank Transfer', 'Online Payment'];
@@ -15,6 +17,7 @@ export function createRequestsView(ctx) {
   // Releasing money is the step that cannot be taken back, so it carries the scarlet accent.
   const MONEY_OUT = new Set(['release', 'disburse']);
 
+  const liquidation = createLiquidation(ctx, { reopen: id => detail(id), afterChange: async () => { await refresh({ silent: true }); await render(host, kind); } });
   let kind = 'payment', filters = { text: '', status: '', from: '', to: '', categoryId: '' }, host = null, lines = [];
 
   const auth = () => ctx.auth;
@@ -71,7 +74,8 @@ export function createRequestsView(ctx) {
       ['draft', 'Drafts', card.count.draft, card.amount.draft],
       ['submitted', 'Pending approval', card.forApproval, card.forApprovalAmount],
       ['approved', kind === 'payment' ? 'Approved, for release' : 'Approved, for disbursement', card.count.approved, card.amount.approved],
-      [paid, kind === 'payment' ? 'Released' : 'Disbursed', card.count[paid], card.amount[paid]],
+      ...(kind === 'payment' ? [['partial', 'Partially released', card.count.partial, card.amount.partial]] : []),
+      [paid, kind === 'payment' ? 'Fully released' : 'Disbursed', card.count[paid], card.amount[paid]],
     ];
     return `<section class="module"><div class="tiles">${stages.map(([status, label, count, amount]) =>
       `<button class="tile${filters.status === status ? ' selected' : ''}" data-filter="${status}" aria-pressed="${filters.status === status}">
@@ -90,7 +94,7 @@ export function createRequestsView(ctx) {
       <td>${esc(row.requestedBy)}${row.payee && row.payee !== row.requestedBy ? `<small>Payee: ${esc(row.payee)}</small>` : ''}</td>
       <td>${esc((row.purpose || '').slice(0, 70))}${row.comments ? `<small class="has-comments">${row.comments} comment${row.comments === 1 ? '' : 's'} for your attention</small>` : ''}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
       ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}</td>` : ''}
-      <td>${badge(row.status, row.statusLabel)}</td>
+      <td>${badge(row.status, row.statusLabel)}${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}</td>
       <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
   </tbody></table>`;
 
@@ -273,25 +277,15 @@ export function createRequestsView(ctx) {
           <td class="right">${esc(line.quantity)}</td><td class="right">${amount(line.unitAmount, request.currency)}</td><td class="right">${amount(line.amount, request.currency)}</td></tr>`).join('')}</tbody>
         <tfoot><tr><td colspan="4">Total</td><td class="right">${amount(request.total, request.currency)}</td></tr></tfoot></table>
 
-      ${request.payment ? `<h3 class="section-gap">Check / payment details</h3><dl class="detail-grid">
-        <div><dt>Method</dt><dd>${esc(request.payment.method)}</dd></div>
-        <div><dt>Bank</dt><dd>${esc(request.payment.bank || '—')}</dd></div>
-        <div><dt>Check number</dt><dd>${esc(request.payment.checkNumber || '—')}</dd></div>
-        <div><dt>Check date</dt><dd>${esc(request.payment.checkDate || '—')}</dd></div>
-        <div><dt>Amount paid</dt><dd>${amount(request.payment.amount, request.currency)}</dd></div>
-        <div><dt>Date prepared</dt><dd>${esc(request.payment.datePrepared)}</dd></div>
-        <div><dt>Date released</dt><dd>${esc(request.payment.dateReleased || 'Not yet released')}</dd></div>
-        <div><dt>Released by</dt><dd>${esc(request.payment.releasedBy || '—')}</dd></div>
-        <div><dt>Received by</dt><dd>${esc(request.payment.receivedBy || '—')}</dd></div>
-        <div><dt>Remarks</dt><dd>${esc(request.payment.remarks || '—')}</dd></div>
-        <div><dt>Recorded by</dt><dd>${esc(request.payment.recordedBy)}</dd></div>
-      </dl>` : ''}
+      ${payment && request.paymentSummary && (request.checks.length || ['approved', 'partial', 'paid'].includes(request.status)) ? checksSection(request) : ''}
 
       ${request.ledger ? `<h3 class="section-gap">Petty cash movements</h3><table><thead><tr><th>Date</th><th>Type</th><th>Description</th>
         <th class="right">In</th><th class="right">Out</th><th class="right">Balance</th></tr></thead><tbody>
         ${request.ledger.map(entry => `<tr><td>${esc(entry.entryDate)}</td><td>${esc(entry.type)}</td><td>${esc(entry.description)}</td>
           <td class="right">${entry.in ? money(entry.in) : ''}</td><td class="right">${entry.out ? money(entry.out) : ''}</td>
           <td class="right">${money(entry.balance)}</td></tr>`).join('')}</tbody></table>` : ''}
+
+      ${liquidation.section(request)}
 
       <h3 class="section-gap">Supporting documents</h3>
       ${request.documents.length ? `<ul class="history">${request.documents.map(document => `<li><a href="/api/documents/${document.id}/content">${esc(document.name)}</a> &middot; <a href="/api/documents/${document.id}/content?view=1" target="_blank" rel="noopener">Open to print</a>
@@ -321,6 +315,118 @@ export function createRequestsView(ctx) {
     document.querySelector('#file')?.addEventListener('change', event => upload(request.id, event.target.files[0]));
     document.querySelector('#add-comment')?.addEventListener('click', () => comment(request.id));
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => act(request, button.dataset.action)));
+    document.querySelectorAll('[data-release-check]').forEach(button => button.addEventListener('click', () => releaseLater(request, button.dataset.releaseCheck)));
+    liquidation.bind(request);
+    document.querySelectorAll('[data-cancel-check]').forEach(button => button.addEventListener('click', () => cancelOneCheck(request, button.dataset.cancelCheck)));
+    document.querySelectorAll('[data-replace-check]').forEach(button => button.addEventListener('click', () => act(request, 'release', button.dataset.replaceCheck)));
+  }
+
+  // Every check or transfer under the request, and what is left to pay.
+  function checksSection(request) {
+    const s = request.paymentSummary;
+    const cur = value => amount(value, request.currency);
+    const canRelease = (request.actions || []).includes('release');
+    return `<h3 class="section-gap">Checks and payments</h3>
+      <dl class="detail-grid">
+        <div><dt>Approved amount</dt><dd>${cur(s.approved)}</dd></div>
+        <div><dt>Total released</dt><dd>${cur(s.released)}</dd></div>
+        <div><dt>Prepared, not yet released</dt><dd>${cur(s.prepared)}</dd></div>
+        <div><dt>Remaining to be paid</dt><dd><strong>${cur(s.remaining)}</strong></dd></div>
+        ${s.cancelled ? `<div><dt>Cancelled checks</dt><dd>${cur(s.cancelled)}</dd></div>` : ''}
+        ${s.refunded ? `<div><dt>Refunded (money back)</dt><dd>${cur(s.refunded)}</dd></div>` : ''}
+      </dl>
+      ${request.checks.length ? `<table><thead><tr><th>#</th><th>Check / payment</th><th>Prepared</th><th>Released to</th><th>Status</th><th class="right">Amount</th></tr></thead><tbody>
+        ${request.checks.map(check => `<tr>
+          <td>${esc(check.number)}</td>
+          <td>${esc([check.method, check.bank].filter(Boolean).join(' · '))}${check.checkNumber ? `<small>No. <span class="ref">${esc(check.checkNumber)}</span>${check.checkDate ? ` dated ${esc(check.checkDate)}` : ''}</small>` : ''}</td>
+          <td>${esc(check.datePrepared)}<small>${esc(check.preparedBy || '')}</small></td>
+          <td>${check.dateReleased ? `${esc(check.dateReleased)}<small>${esc(check.releasedBy)} to ${esc(check.receivedBy)}</small>` : '—'}</td>
+          <td>${badge(check.status, check.statusLabel)}
+            ${check.status === 'prepared' && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
+            ${check.status !== 'cancelled' && request.canCancelChecks ? ` <button class="small danger" data-cancel-check="${check.id}">Cancel</button>` : ''}
+            ${check.status === 'cancelled' && canRelease && !request.checks.some(c => c.replacesId === check.id) ? ` <button class="small" data-replace-check="${check.id}">Replace</button>` : ''}
+            ${check.cancelled ? `<small>${esc(check.cancelled.reason)} &mdash; ${esc(check.cancelled.by)}, ${esc(stamp(check.cancelled.at))} (was ${esc(check.cancelled.previousStatus)})</small>` : ''}
+            ${check.replacesId ? `<small>Replaces payment ${esc(request.checks.find(c => c.id === check.replacesId)?.number ?? '')}</small>` : ''}
+            ${request.checks.find(c => c.replacesId === check.id) ? `<small>Replaced by payment ${esc(request.checks.find(c => c.replacesId === check.id).number)}</small>` : ''}</td>
+          <td class="right">${cur(check.amount)}</td></tr>`).join('')}</tbody></table>`
+        : '<p class="muted small-text">No check or payment recorded yet.</p>'}
+      ${request.refunds?.length ? `<h3 class="section-gap">Refunds received</h3><table><thead><tr><th>Date received</th><th>Reference</th><th>Proof</th><th>Recorded by</th><th class="right">Amount</th></tr></thead><tbody>
+        ${request.refunds.map(refund => `<tr><td>${esc(refund.dateReceived)}</td><td>${esc(refund.reference)}${refund.remarks ? `<small>${esc(refund.remarks)}</small>` : ''}</td>
+          <td><a href="/api/documents/${refund.documentId}/content?view=1" target="_blank" rel="noopener">${esc(refund.documentName || 'Open')}</a></td>
+          <td>${esc(refund.recordedBy)}<small>${esc(stamp(refund.recordedAt))}</small></td><td class="right">${cur(refund.amount)}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  }
+
+  // Cancels one check; the others under the request stay as they are.
+  function cancelOneCheck(request, checkId) {
+    const check = request.checks.find(c => c.id === checkId);
+    openDialog(`Cancel payment ${check.number}`, `<div class="notice stop">${esc(check.method)} ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}.
+      Only this check is cancelled; the other checks under ${esc(request.number)} are not affected. The record is kept. Cancelling does not count as money recovered: if money comes back, record it with "Record refund".</div>
+      <div class="form-grid"><label class="field full">Reason<select id="reason">${boot().checkCancelReasons.map(reason => `<option>${esc(reason)}</option>`).join('')}</select></label>
+      <label class="field full">What happened<textarea id="details"></textarea></label></div>`,
+    '<button id="back">Back</button><button class="danger" id="confirm">Cancel this check</button>', { required: ['details'] });
+    document.querySelector('#back').addEventListener('click', () => detail(request.id));
+    document.querySelector('#confirm').addEventListener('click', async () => {
+      try {
+        const updated = await api(`/checks/${checkId}/cancel`, { reason: document.querySelector('#reason').value, details: document.querySelector('#details').value.trim() });
+        toast(`Payment ${check.number} cancelled. ${updated.number}: ${updated.statusLabel}.`);
+        await refresh({ silent: true });
+        await render(host, kind);
+        detail(request.id);
+      } catch (error) { fail(error); }
+    });
+  }
+
+  // Records money that came back, with its proof.
+  function refundDialog(request) {
+    openDialog('Record refund', `<div class="notice">Money that actually came back on ${esc(request.number)} - a refund from the payee, a returned transfer. Attach the proof (deposit slip, official receipt, bank advice).</div>
+      <div class="form-grid"><label class="field">Amount (${esc(request.currency)})${amountField('amount', '')}</label>
+      <label class="field">Date received<input id="dateReceived" type="date" value="${today()}"></label>
+      <label class="field full">Reference (OR, deposit slip or advice number)<input id="reference"></label>
+      <label class="field full">Remarks<textarea id="remarks"></textarea></label>
+      <label class="field full">Proof of refund<input type="file" id="proof" accept=".pdf,image/*"></label></div>`,
+    '<button id="back">Back</button><button class="primary" id="confirm">Record refund</button>', { required: ['reference'] });
+    document.querySelector('#back').addEventListener('click', () => detail(request.id));
+    document.querySelector('#confirm').addEventListener('click', async () => {
+      const value = readAmount(document.querySelector('#amount').value);
+      if (Number.isNaN(value)) { toast('Amount: enter the amount in figures, such as 1250.00', true); return; }
+      const file = document.querySelector('#proof').files[0];
+      if (!file) { toast('Attach the proof of the refund.', true); return; }
+      if (file.size > 7_000_000) { toast('Attachments are limited to 7 MB.', true); return; }
+      const buffer = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (const byte of buffer) binary += String.fromCharCode(byte);
+      try {
+        const updated = await api(`/requests/${request.id}/refund`, {
+          amount: value, dateReceived: document.querySelector('#dateReceived').value, reference: document.querySelector('#reference').value.trim(),
+          remarks: document.querySelector('#remarks').value.trim(), document: { name: file.name, mime: file.type || 'application/pdf', content: btoa(binary) },
+        });
+        toast(`Refund recorded on ${updated.number}.`);
+        await refresh({ silent: true });
+        await render(host, kind);
+        detail(request.id);
+      } catch (error) { fail(error); }
+    });
+  }
+
+  // Hands over a check prepared earlier, such as a post-dated one.
+  function releaseLater(request, checkId) {
+    const check = request.checks.find(c => c.id === checkId);
+    openDialog(`Release payment ${check.number}`, `<div class="notice">${esc(check.method)} ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}. Record who received it and when.</div>
+      <div class="form-grid"><label class="field">Date released<input id="dateReleased" type="date" value="${today()}"></label>
+      <label class="field">Received by<input id="receivedBy"></label>
+      <label class="field full">Remarks<textarea id="remarks"></textarea></label></div>`,
+    '<button id="back">Back</button><button class="important" id="confirm">Release</button>', { required: ['receivedBy'] });
+    document.querySelector('#back').addEventListener('click', () => detail(request.id));
+    document.querySelector('#confirm').addEventListener('click', async () => {
+      const body = { dateReleased: document.querySelector('#dateReleased').value, receivedBy: document.querySelector('#receivedBy').value.trim(), remarks: document.querySelector('#remarks').value.trim() };
+      try {
+        const updated = await api(`/checks/${checkId}/release`, body);
+        toast(`${updated.number}: ${updated.statusLabel}.`);
+        await refresh({ silent: true });
+        await render(host, kind);
+        detail(request.id);
+      } catch (error) { fail(error); }
+    });
   }
 
   const canComment = () => ['admin', 'approver', 'signatory', 'maker', 'requester'].includes(auth().user.role);
@@ -364,29 +470,32 @@ export function createRequestsView(ctx) {
       fields: [['remarks', isApprover() ? 'Notes (optional)' : 'Notes on the signed approval (optional)', 'textarea']],
     }),
     reject: () => ({ title: 'Reject request', note: 'Use this when the request will not be sent for signature, or comes back unsigned.', fields: [['remarks', 'Reason for rejection', 'textarea']] }),
-    cancel: () => ({ title: 'Cancel request', fields: [['reason', 'Reason for cancellation', 'textarea']], note: 'The transaction is never deleted. It stays searchable and is marked CANCELLED. If petty cash was already released, record a separate return to restore the fund.' }),
+    cancel: request => ({ title: 'Cancel request', fields: [['reason', 'Reason for cancellation', 'textarea']], note: `The transaction is never deleted. It stays searchable and is marked CANCELLED.${['partial', 'paid'].includes(request.status) ? ' Checks already released are NOT cancelled by this: cancel each one separately if needed. Cancelling is not money recovered: record any refund that comes back.' : ''}${request.status === 'disbursed' ? ' The cash already released is not restored by this: record a separate return to the fund.' : ''}` }),
     'verify-bank': request => ({
       title: 'Verify bank details',
       note: `Confirm that you have checked this account belongs to ${request.payee || 'the payee'}: ${request.payeeBank}, account name ${request.payeeAccountName}, account number ${request.payeeAccountNumber}. Your name and the time are recorded. A transfer cannot be released until this is done.`,
       fields: [],
     }),
-    release: request => ({
-      title: 'Release payment',
-      note: `This records the check or transfer details and the release together, as a payment record attached to the approved request. The approved request itself is not modified.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
-      fields: [['method', 'Payment method', 'select', boot().paymentMethods, request.paymentMethod], ['bank', 'Bank', 'text', null, request.payeeBank], ['checkNumber', 'Check number', 'text'],
-        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, request.total],
+    release: (request, replaced) => ({
+      title: replaced ? `Replace payment ${replaced.number}` : 'Add check / payment',
+      note: `${replaced ? `Replacement for cancelled payment ${replaced.number} (${replaced.method} ${replaced.checkNumber || ''}, ${money(replaced.amount)}). ` : ''}One check or transfer under ${request.number}. A request may be paid by several, post-dated ones included. ${money(request.paymentSummary?.available ?? request.total)} can still be paid against the approved ${money(request.total)}. Choose "Prepared only" for a check written now and handed over later.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
+      fields: [['releaseNow', 'Release now?', 'select', ['Released now', 'Prepared only'], 'Released now'],
+        ['method', 'Payment method', 'select', boot().paymentMethods, request.paymentMethod], ['bank', 'Bank', 'text', null, request.payeeBank], ['checkNumber', 'Check number', 'text'],
+        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, replaced?.amount ?? request.paymentSummary?.available ?? request.total],
         ['payee', 'Payee', 'text', null, request.payee || request.requestedBy],
         ['datePrepared', 'Date prepared', 'date', null, today()], ['dateReleased', 'Date released', 'date', null, today()],
         ['receivedBy', 'Received by', 'text'], ['remarks', 'Remarks', 'textarea']],
     }),
     disburse: () => ({ title: 'Disburse petty cash', note: `The petty cash fund will be reduced immediately. Balance on hand: ${money(boot().dashboard.pettyCash.balance)}.`, fields: [['entryDate', 'Date disbursed', 'date', null, today()], ['receivedBy', 'Received by', 'text'], ['remarks', 'Remarks', 'textarea']] }),
-    return: request => ({ title: 'Record return to the fund', note: 'A return is recorded as its own ledger entry. The original disbursement is never altered.', fields: [['entryDate', 'Date returned', 'date', null, today()], ['amount', 'Amount returned', 'number', null, request.total], ['reason', 'Reason', 'textarea']] }),
+    return: request => ({ title: 'Record return to the fund', note: 'A return is recorded as its own ledger entry. The original disbursement is never altered.', fields: [['entryDate', 'Date returned', 'date', null, today()], ['amount', 'Amount returned', 'number', null, request.liquidation ? Math.max(request.liquidation.remaining, 0) : request.total], ['receivedBy', 'Received by', 'text'], ['reason', 'Reason', 'textarea']] }),
   };
 
-  function act(request, action) {
+  function act(request, action, replacesId = '') {
+    if (action === 'refund') { refundDialog(request); return; }
     const build = FORMS[action];
     if (!build) { send(request, action, {}); return; }
-    const spec = build(request);
+    const replaced = replacesId ? request.checks.find(c => c.id === replacesId) : null;
+    const spec = build(request, replaced);
     const field = ([id, label, type, options, value]) => {
       if (type === 'textarea') return `<label class="field full">${esc(label)}<textarea id="${id}"></textarea></label>`;
       if (type === 'select') return `<label class="field">${esc(label)}<select id="${id}">${options.map(option => `<option${option === value ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
@@ -408,6 +517,11 @@ export function createRequestsView(ctx) {
           continue;
         }
         body[id] = element.value.trim();
+      }
+      if (action === 'release') {
+        body.releaseNow = body.releaseNow !== 'Prepared only';
+        if (!body.releaseNow) { body.dateReleased = ''; body.receivedBy = ''; }
+        if (replacesId) body.replacesId = replacesId;
       }
       send(request, action, body);
     });

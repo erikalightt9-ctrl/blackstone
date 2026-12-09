@@ -40,3 +40,16 @@ export function getDocument(store, actor, id) {
   if (!seesAllRequests(actor) && request.maker_id !== actor.id) throw new AppError('Document not found.', 404);
   return { name: row.name, mime: row.mime, content: row.content, requestNumber: request.number };
 }
+
+// Checks a file carried in a JSON body (a refund's proof, an expense's receipt) and files it
+// with the request's supporting documents. Call inside the caller's transaction.
+export function saveAttachment(store, actor, requestId, file, at = new Date().toISOString()) {
+  if (!ALLOWED_MIME.includes(file.mime)) throw new AppError(`Attach a PDF or an image. "${file.mime}" is not accepted.`);
+  const content = Buffer.from(file.content, 'base64');
+  if (!content.length) throw new AppError('The attached file is empty.');
+  if (content.length > MAX_BYTES) throw new AppError(`Attachments are limited to ${Math.floor(MAX_BYTES / 1_000_000)} MB.`, 413);
+  const id = randomUUID();
+  store.run('INSERT INTO documents(id, request_id, name, mime, size, uploaded_by, uploaded_at, content) VALUES(?,?,?,?,?,?,?,?)',
+    id, requestId, file.name, file.mime, content.length, actor.fullName, at, content);
+  return { id, name: file.name };
+}

@@ -5,7 +5,8 @@ import { AppError, permit, found } from './errors.mjs';
 import { toCentavos, toPeso, lineAmountCentavos, sumCentavos } from './money.mjs';
 import { requireActiveCategory } from './categories.mjs';
 import { nextNumber } from './numbering.mjs';
-import { transition, availableActions, isEditable, STATUS_LABELS, KIND_LABELS } from './workflow.mjs';
+import { transition, availableActions, isEditable, STATUS_LABELS, KIND_LABELS, ACTIONS } from './workflow.mjs';
+import { shapeLiquidation } from './liquidation.mjs';
 import { checkPayableLink } from './payables.mjs';
 
 export const MAKER_ROLES = ['admin', 'maker', 'requester'];
@@ -59,6 +60,22 @@ export function shapeRequest(store, row, actor = null) {
   };
   const payment = store.get('SELECT * FROM payments WHERE request_id = ?', row.id);
   if (payment) request.payment = shapePayment(payment);
+  if (row.kind === 'payment') {
+    request.checks = store.all('SELECT * FROM payment_releases WHERE request_id = ? ORDER BY position', row.id)
+      .map(check => ({ ...shapeCheck(check), history: store.history('check', check.id) }));
+    const figures = paymentFigures(store, row.id);
+    request.paymentSummary = {
+      approved: toPeso(row.total_cents), released: toPeso(figures.releasedCents), prepared: toPeso(figures.preparedCents),
+      remaining: toPeso(Math.max(row.total_cents - figures.releasedCents, 0)),
+      available: toPeso(Math.max(row.total_cents - figures.committedCents, 0)),
+      cancelled: toPeso(figures.cancelledCents), refunded: toPeso(figures.refundedCents),
+    };
+    request.refunds = store.all(`SELECT f.*, d.name AS document_name FROM payment_refunds f LEFT JOIN documents d ON d.id = f.document_id
+      WHERE f.request_id = ? ORDER BY f.recorded_at`, row.id).map(f => ({
+      id: f.id, amount: toPeso(f.amount_cents), dateReceived: f.date_received, reference: f.reference, remarks: f.remarks,
+      documentId: f.document_id, documentName: f.document_name || '', recordedBy: f.recorded_by, recordedAt: f.recorded_at,
+    }));
+  }
   const ledger = store.all('SELECT id, entry_date AS entryDate, reference, type, description, in_cents, out_cents, balance_cents, actor FROM ledger WHERE request_id = ? ORDER BY seq', row.id);
   if (ledger.length) request.ledger = ledger.map(e => ({ ...e, in: toPeso(e.in_cents), out: toPeso(e.out_cents), balance: toPeso(e.balance_cents) }));
   if (actor) {
@@ -68,10 +85,40 @@ export function shapeRequest(store, row, actor = null) {
     request.actions = availableActions(row.kind, row.status, actor.role)
       .filter(action => (action === 'submit' ? own : !(own && ['approve', 'reject', 'verify-bank'].includes(action))))
       .filter(action => action !== 'verify-bank' || (isTransfer(row.payment_method) && !row.bank_verified_at));
+    request.liquidation = shapeLiquidation(store, row, actor);
+    if (row.kind === 'payment') {
+      const { releasedCents, refundedCents } = paymentFigures(store, row.id);
+      // Money that came back is recorded by the people who release it, whatever the status.
+      if (['admin', 'approver'].includes(actor.role) && releasedCents > refundedCents) request.actions.push('refund');
+      request.canCancelChecks = actor.role === 'admin';
+    }
+    // Once liquidated the figures are closed: no more returns or refunds.
+    if (request.liquidation?.status === 'liquidated') request.actions = request.actions.filter(action => !['return', 'refund'].includes(action));
     request.canEdit = row.status === 'draft' && own;
   }
   return request;
 }
+// A check is prepared, then released; a cancelled one stays on file (see payments.mjs).
+export const CHECK_STATUS_LABELS = { prepared: 'Prepared, not released', released: 'Released', cancelled: 'CANCELLED' };
+export const shapeCheck = row => ({
+  id: row.id, requestId: row.request_id, number: row.position, status: row.status, statusLabel: CHECK_STATUS_LABELS[row.status] || row.status,
+  method: row.method, bank: row.bank, checkNumber: row.check_number, checkDate: row.check_date, amount: toPeso(row.amount_cents),
+  payee: row.payee, datePrepared: row.date_prepared, preparedBy: row.prepared_by,
+  dateReleased: row.date_released, releasedBy: row.released_by, receivedBy: row.received_by, remarks: row.remarks,
+  recordedBy: row.recorded_by, recordedAt: row.recorded_at,
+  cancelled: row.status === 'cancelled' ? { by: row.cancelled_by, at: row.cancelled_at, reason: row.cancel_reason, previousStatus: row.previous_status } : null,
+  replacesId: row.replaces_id || '',
+});
+// What a request's checks add up to: released (handed over), prepared (written, not yet handed
+// over) and committed (both), cancelled ones excluded.
+export function paymentFigures(store, requestId) {
+  const sum = status => store.get('SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_releases WHERE request_id = ? AND status = ?', requestId, status).n;
+  const releasedCents = sum('released');
+  const preparedCents = sum('prepared');
+  const refundedCents = store.get('SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_refunds WHERE request_id = ?', requestId).n;
+  return { releasedCents, preparedCents, committedCents: releasedCents + preparedCents, cancelledCents: sum('cancelled'), refundedCents };
+}
+
 export const shapePayment = row => ({
   id: row.id, requestId: row.request_id, method: row.method, bank: row.bank, checkNumber: row.check_number,
   checkDate: row.check_date, amount: toPeso(row.amount_cents), payee: row.payee, datePrepared: row.date_prepared,
@@ -247,15 +294,19 @@ export function cancelRequest(store, actor, id, input) {
     const row = requestRow(store, id);
     permit(actor, ['admin', 'approver']);
     const status = transition(row.kind, 'cancel', row.status);
+    if (ACTIONS[row.kind].cancel.adminOnlyFrom.includes(row.status) && actor.role !== 'admin') {
+      throw new AppError('Once a request is approved, only the Administrator can cancel it.', 403);
+    }
     const at = new Date().toISOString();
     store.run('UPDATE requests SET status = ?, previous_status = ?, cancelled_by = ?, cancelled_at = ?, cancel_reason = ?, updated_at = ? WHERE id = ?',
       status, row.status, actor.fullName, at, value.reason, at, id);
     // A disbursed petty cash request keeps its ledger effect. Restoring the fund is a
     // separate, recorded return so the running balance is never rewritten in place.
     const disbursed = row.status === 'disbursed';
+    const released = ['partial', 'paid'].includes(row.status);
     store.log(actor, 'cancel', 'request', id, {
       status,
-      detail: `Cancelled from ${STATUS_LABELS[row.status]} - ${value.reason}${disbursed ? ' (cash already released: record a return to restore the fund)' : ''}`,
+      detail: `Cancelled from ${STATUS_LABELS[row.status]} - ${value.reason}${disbursed ? ' (cash already released: record a return to restore the fund)' : ''}${released ? ' (checks already released are unchanged: cancel each check separately, and record any refund that comes back)' : ''}`,
     });
     return getRequest(store, actor, id);
   });

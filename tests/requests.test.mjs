@@ -118,10 +118,10 @@ test('a payment may not exceed the approved total and can only be released once'
     payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23',
     receivedBy: 'Metro Office Depot courier', remarks: '',
   };
-  assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...details, amount: 900 }), /exceeds the approved total/);
+  assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...details, amount: 900 }), /more than the 850\.00 remaining on this request/);
   const paid = releasePayment(store, actors.releaser, request.id, details);
   assert.equal(paid.status, 'paid');
-  assert.throws(() => releasePayment(store, actors.releaser, request.id, details), /A Released Payment Request cannot be released/);
+  assert.throws(() => releasePayment(store, actors.releaser, request.id, details), /A Fully Released Payment Request cannot be released/);
   store.close();
 });
 
@@ -158,16 +158,30 @@ test('cancellation preserves the record, its reason and its previous status', ()
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
-  decideRequest(store, actors.signatory, request.id, 'approve', {});
   const cancelled = cancelRequest(store, actors.approver, request.id, { reason: 'Supplier withdrew the quotation' });
   assert.equal(cancelled.status, 'cancelled');
   assert.equal(cancelled.statusLabel, 'CANCELLED');
-  assert.equal(cancelled.previousStatus, 'approved');
+  assert.equal(cancelled.previousStatus, 'submitted');
   assert.equal(cancelled.cancelledBy, 'Carla Approver');
   assert.match(cancelled.cancelReason, /withdrew/);
   assert.equal(cancelled.total, 850, 'the financial record survives cancellation intact');
   assert.equal(getRequest(store, actors.viewer, request.id).number, 'PR-2026-000001', 'it stays searchable');
   assert.throws(() => cancelRequest(store, actors.approver, request.id, { reason: 'Again' }), /cannot be cancelled/);
+  store.close();
+});
+
+test('once approved, only the Administrator can cancel a request', () => {
+  const store = newStore();
+  const request = draftPayment(store);
+  submitRequest(store, actors.maker, request.id);
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
+  for (const actor of [actors.approver, actors.releaser]) {
+    assert.throws(() => cancelRequest(store, actor, request.id, { reason: 'Supplier withdrew the quotation' }), /only the Administrator/);
+    assert.ok(!getRequest(store, actor, request.id).actions.includes('cancel'), 'and is not offered the button');
+  }
+  const cancelled = cancelRequest(store, actors.admin, request.id, { reason: 'Supplier withdrew the quotation' });
+  assert.equal(cancelled.previousStatus, 'approved');
+  assert.equal(cancelled.cancelledBy, actors.admin.fullName);
   store.close();
 });
 

@@ -1,4 +1,5 @@
 import { searchSchema } from './schema.mjs';
+import { liquidationStatus, LIQUIDATION_LABELS } from './liquidation.mjs';
 import { toCentavos, toPeso } from './money.mjs';
 import { STATUSES, STATUS_LABELS } from './workflow.mjs';
 import { seesAllRequests, linesOf } from './requests.mjs';
@@ -46,6 +47,7 @@ const summary = (store, row, withLines) => ({
   comments: row.comments ?? 0,
   checkNumber: row.check_number || '', checkDate: row.check_date || '', dateReleased: row.date_released || '',
   paymentMethod: row.method || '',
+  liquidation: ['disbursed', 'partial', 'paid', 'cancelled'].includes(row.status) ? (LIQUIDATION_LABELS[liquidationStatus(store, row)] ?? '') : '',
   ...(withLines ? { lines: linesOf(store, row.id) } : {}),
 });
 

@@ -134,9 +134,9 @@ test('money once released keeps counting against the bill even if its request is
   const payable = bill(store);
   const request = payThrough(store, payable, 10000);
   assert.equal(view(store, payable).status, 'paid');
-  // The check or transfer has already left the company: cancelling the record of it must not
+  // The check or transfer has already left the company: cancelling the request must not
   // reopen the bill, or the supplier could be paid a second time.
-  cancelRequest(store, actors.approver, request.id, { reason: 'Payee name misspelled' });
+  cancelRequest(store, actors.admin, request.id, { reason: 'Payee name misspelled' });
   const current = view(store, payable);
   assert.equal(current.status, 'paid');
   assert.equal(current.balance, 0);

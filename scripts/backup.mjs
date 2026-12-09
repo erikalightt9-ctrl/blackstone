@@ -25,7 +25,7 @@ const backupDirectory = path.join(dataDirectory, 'backups');
 const elsewhere = (process.env.FR_BACKUP_COPY_TO || '').trim();
 
 // The tables whose row counts are compared, so a copy that silently lost records is caught.
-const COUNTED = ['users', 'requests', 'request_lines', 'payments', 'ledger', 'replenishments', 'banks', 'bank_accounts', 'currencies', 'bank_records', 'documents', 'audit'];
+const COUNTED = ['users', 'requests', 'request_lines', 'payment_releases', 'payment_refunds', 'liquidation_expenses', 'ledger', 'replenishments', 'banks', 'bank_accounts', 'currencies', 'bank_records', 'documents', 'audit'];
 // Only the tables the database actually has. A backup must never fail because it is older
 // than this script - an earlier database that predates a table is exactly what a restore is
 // for, and refusing to copy it would be the worst possible moment to be strict.

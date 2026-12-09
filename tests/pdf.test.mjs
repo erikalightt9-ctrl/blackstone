@@ -55,7 +55,7 @@ test('a released request prints the check details and the releaser, never the sy
     payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro courier', remarks: '',
   });
   const text = read(requestPdf(withPayment, store.config()));
-  assert.match(text, /PAYMENT \/ CHECK DETAILS/);
+  assert.match(text, /CHECKS \/ PAYMENTS/);
   assert.match(text, /0012345/);
   assert.match(text, /BDO Unibank/);
   assert.match(text, /AUTHORIZATION/);

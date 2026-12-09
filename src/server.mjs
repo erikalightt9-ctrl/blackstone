@@ -8,12 +8,13 @@ import { z } from 'zod';
 import { loadEnvFile } from './env.mjs';
 import { Store } from './store.mjs';
 import { AppError, permit } from './errors.mjs';
-import { loginSchema, passwordSchema, configSchema, cancelSchema, zodMessage } from './schema.mjs';
+import { CHECK_CANCEL_REASONS, loginSchema, passwordSchema, configSchema, cancelSchema, zodMessage } from './schema.mjs';
 import { DEFAULT_CONFIG, ROLES, ROLE_LABELS, PAYMENT_METHODS, ACCOUNTING_COPY_ROLES, BANK_TRANSACTION_TYPES, PETTY_CASH_FUND_ROLES, BANK_RECORD_ROLES, PAYABLE_READ_ROLES, PAYABLE_WRITE_ROLES, PAYABLE_VOID_ROLES } from './defaults.mjs';
 import { addUser, login, session, logout, changePassword, setDisabled, listUsers, checkLimit, updateUser, requestPasswordReset, sendPasswordReset, redeemPasswordReset, mailConfigured, SESSION_COOKIE } from './auth.mjs';
 import { listCategories, createCategory, updateCategory } from './categories.mjs';
 import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest, getRequest, addComment, verifyBankDetails, requestCurrencies } from './requests.mjs';
-import { releasePayment } from './payments.mjs';
+import { releasePayment, releaseCheck, cancelCheck, recordRefund } from './payments.mjs';
+import { addExpense, removeExpense, submitLiquidation, verifyLiquidation, returnLiquidation } from './liquidation.mjs';
 import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, periodSummary, createReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
 import { listRequests, dashboard } from './search.mjs';
 import { runReport, toCsv, reportsFor } from './reports.mjs';
@@ -34,7 +35,7 @@ import { loadLogo } from './brand.mjs';
 import { STATUSES, STATUS_LABELS, KIND_LABELS } from './workflow.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
-const STATIC = { '/': ['index.html', 'text/html'], '/brand/logo.png': ['brand/logo.png', 'image/png'], '/brand/mascot.png': ['brand/mascot.png', 'image/png'], '/app.js': ['app.js', 'text/javascript'], '/requests.js': ['requests.js', 'text/javascript'], '/pettycash.js': ['pettycash.js', 'text/javascript'], '/bank.js': ['bank.js', 'text/javascript'], '/accounts.js': ['accounts.js', 'text/javascript'], '/reports.js': ['reports.js', 'text/javascript'], '/payables.js': ['payables.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
+const STATIC = { '/': ['index.html', 'text/html'], '/brand/logo.png': ['brand/logo.png', 'image/png'], '/brand/mascot.png': ['brand/mascot.png', 'image/png'], '/app.js': ['app.js', 'text/javascript'], '/requests.js': ['requests.js', 'text/javascript'], '/pettycash.js': ['pettycash.js', 'text/javascript'], '/bank.js': ['bank.js', 'text/javascript'], '/accounts.js': ['accounts.js', 'text/javascript'], '/reports.js': ['reports.js', 'text/javascript'], '/payables.js': ['payables.js', 'text/javascript'], '/liquidation.js': ['liquidation.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
 
 async function readBody(req, maximum = 512_000) {
   if (!String(req.headers['content-type'] || '').startsWith('application/json')) throw new AppError('Use application/json.', 415);
@@ -83,6 +84,12 @@ const REQUEST_ACTIONS = {
   reject: (store, actor, id, body) => decideRequest(store, actor, id, 'reject', body),
   cancel: (store, actor, id, body) => cancelRequest(store, actor, id, body),
   release: (store, actor, id, body) => releasePayment(store, actor, id, body),
+  refund: (store, actor, id, body) => recordRefund(store, actor, id, body),
+  expense: (store, actor, id, body) => addExpense(store, actor, id, body),
+  'remove-expense': (store, actor, id, body) => removeExpense(store, actor, id, body),
+  'submit-liquidation': (store, actor, id) => submitLiquidation(store, actor, id),
+  'verify-liquidation': (store, actor, id, body) => verifyLiquidation(store, actor, id, body),
+  'return-liquidation': (store, actor, id, body) => returnLiquidation(store, actor, id, body),
   disburse: (store, actor, id, body) => disburse(store, actor, id, body),
   return: (store, actor, id, body) => recordReturn(store, actor, id, body),
   'verify-bank': (store, actor, id) => verifyBankDetails(store, actor, id),
@@ -227,7 +234,7 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
         send(200, {
           user: actor, config: store.config(), categories: listCategories(store, { includeInactive: actor.role === 'admin' }),
           dashboard: dashboard(store, actor), reports: reportsFor(actor), statuses: STATUSES.map(id => ({ id, label: STATUS_LABELS[id] })),
-          kinds: Object.entries(KIND_LABELS).map(([id, label]) => ({ id, label })), paymentMethods: PAYMENT_METHODS,
+          kinds: Object.entries(KIND_LABELS).map(([id, label]) => ({ id, label })), paymentMethods: PAYMENT_METHODS, checkCancelReasons: CHECK_CANCEL_REASONS,
           requestCurrencies: requestCurrencies(store),
           roles: ROLES.map(id => ({ id, label: ROLE_LABELS[id] })), canPrintAccountingCopy: ACCOUNTING_COPY_ROLES.includes(actor.role),
           bankTypes: BANK_TRANSACTION_TYPES,
@@ -278,8 +285,11 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
         if (req.method === 'POST' && !segment) { send(200, updateRequest(store, actor, id, await readBody(req))); return; }
         if (req.method === 'POST' && segment === 'documents') { send(201, attachments.added('documents', uploadDocument(store, actor, id, await readBody(req, 9_800_000)))); return; }
         if (req.method === 'POST' && segment === 'comment') { send(201, addComment(store, actor, id, await readBody(req))); return; }
-        if (req.method === 'POST' && REQUEST_ACTIONS[segment]) { send(200, REQUEST_ACTIONS[segment](store, actor, id, await readBody(req))); return; }
+        if (req.method === 'POST' && REQUEST_ACTIONS[segment]) { send(200, REQUEST_ACTIONS[segment](store, actor, id, await readBody(req, ['refund', 'expense'].includes(segment) ? 9_800_000 : undefined))); return; }
       }
+      // One check or transfer under a Payment Request.
+      const checkRoute = pathname.match(/^\/api\/checks\/([0-9a-f-]{36})\/(release|cancel)$/);
+      if (checkRoute && req.method === 'POST') { send(200, (checkRoute[2] === 'cancel' ? cancelCheck : releaseCheck)(store, actor, checkRoute[1], await readBody(req))); return; }
       const documentRoute = pathname.match(/^\/api\/documents\/([0-9a-f-]{36})\/content$/);
       if (documentRoute && req.method === 'GET') {
         const document = getDocument(store, actor, documentRoute[1]);

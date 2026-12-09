@@ -1,14 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { releaseSchema } from './schema.mjs';
-import { AppError, permit } from './errors.mjs';
+import { releaseSchema, releaseCheckSchema, cancelCheckSchema, refundSchema } from './schema.mjs';
+import { saveAttachment } from './documents.mjs';
+import { assertNotLiquidated } from './liquidation.mjs';
+import { AppError, permit, found } from './errors.mjs';
 import { toCentavos, toPeso } from './money.mjs';
 import { transition } from './workflow.mjs';
-import { requestRow, getRequest, shapePayment, isTransfer } from './requests.mjs';
+import { requestRow, getRequest, shapeCheck, isTransfer, paymentFigures } from './requests.mjs';
 import { payableBalanceCents } from './payables.mjs';
 
-// Releasing a payment records the check or transfer details *and* the release in one step.
-// The payment is a record attached to the approved request; the approved request itself is
-// never modified, and once released the payment record is permanent.
+// A Payment Request is paid by one or more checks or transfers, each a record of its own under
+// the same request number: its bank, number, date and amount, when it was prepared and
+// released, and who received it. The approved request itself is never modified. Together the
+// checks may never come to more than the approved amount.
 export const RELEASER_ROLES = ['admin', 'approver'];
 
 function paymentRequestRow(store, id) {
@@ -17,41 +20,156 @@ function paymentRequestRow(store, id) {
   return row;
 }
 
+const describe = check => (check.method === 'Check' ? `${check.bank || 'Check'} ${check.check_number}` : check.method);
+const amountText = cents => toPeso(cents).toFixed(2);
+
+// Partially Released until what has gone out covers the approved amount. A request that has
+// been cancelled stays cancelled whatever happens to its checks afterwards.
+function settle(store, row, at) {
+  if (!['approved', 'partial', 'paid'].includes(row.status)) return row.status;
+  const { releasedCents } = paymentFigures(store, row.id);
+  const status = releasedCents === 0 ? 'approved' : releasedCents >= row.total_cents ? 'paid' : 'partial';
+  store.run('UPDATE requests SET status = ?, settled_at = ?, updated_at = ? WHERE id = ?', status, status === 'paid' ? at : null, at, row.id);
+  return status;
+}
+
+// Checks prepared against the same bill but not yet handed over are spoken for already.
+const preparedOnBill = (store, payableId) => store.get(`SELECT COALESCE(SUM(pr.amount_cents), 0) AS n FROM payment_releases pr
+  JOIN requests r ON r.id = pr.request_id WHERE r.payable_id = ? AND pr.status = 'prepared'`, payableId).n;
+
+function guardAmount(store, row, amountCents) {
+  const { committedCents } = paymentFigures(store, row.id);
+  const remaining = row.total_cents - committedCents;
+  if (amountCents > remaining) {
+    throw new AppError(`The payment of ${amountText(amountCents)} is more than the ${amountText(Math.max(remaining, 0))} remaining on this request (approved total ${amountText(row.total_cents)}). Cancel the request and file a corrected one if more is owed.`);
+  }
+  if (row.payable_id) {
+    const { number, balanceCents } = payableBalanceCents(store, row.payable_id);
+    const open = balanceCents - preparedOnBill(store, row.payable_id);
+    if (amountCents > open) throw new AppError(`The payment of ${amountText(amountCents)} is more than the ${amountText(Math.max(open, 0))} still owed on bill ${number}.`, 409);
+  }
+}
+
+// Money sent to a bank account goes only to the account the request names, once a releaser
+// has checked it. (A request filed before payment methods were recorded has none to check.)
+function guardTransfer(row, method) {
+  if (!row.payment_method || !isTransfer(method)) return;
+  if (!isTransfer(row.payment_method)) throw new AppError(`This request is to be paid by ${row.payment_method} and names no bank account, so it cannot be released as a transfer.`, 409);
+  if (!row.bank_verified_at) throw new AppError('Verify the payee\'s bank details before releasing a transfer. Use "Verify bank details" on the request.', 409);
+}
+
+function logCheck(store, actor, action, check, requestStatus, detail) {
+  const shaped = shapeCheck(check);
+  store.log(actor, action, 'check', check.id, { status: check.status, detail, after: shaped });
+  store.log(actor, action, 'request', check.request_id, { status: requestStatus, detail, after: shaped });
+}
+
 export function releasePayment(store, actor, requestId, input) {
   permit(actor, RELEASER_ROLES);
   const value = releaseSchema.parse(input);
   return store.transaction(() => {
     const row = paymentRequestRow(store, requestId);
-    const status = transition('payment', 'release', row.status);
+    transition('payment', 'release', row.status);
     const amountCents = toCentavos(value.amount);
-    // Money sent to a bank account goes only to the account the request names, once a releaser
-    // has checked it. (A request filed before payment methods were recorded has none to check.)
-    if (row.payment_method && isTransfer(value.method)) {
-      if (!isTransfer(row.payment_method)) throw new AppError(`This request is to be paid by ${row.payment_method} and names no bank account, so it cannot be released as a transfer.`, 409);
-      if (!row.bank_verified_at) throw new AppError('Verify the payee\'s bank details before releasing a transfer. Use "Verify bank details" on the request.', 409);
-    }
-    if (amountCents > row.total_cents) throw new AppError(`The payment of ${value.amount.toFixed(2)} exceeds the approved total of ${toPeso(row.total_cents).toFixed(2)}. Cancel the request and file a corrected one.`);
-    if (row.payable_id) {
-      const { number, balanceCents } = payableBalanceCents(store, row.payable_id);
-      if (amountCents > balanceCents) throw new AppError(`The payment of ${value.amount.toFixed(2)} is more than the ${toPeso(Math.max(balanceCents, 0)).toFixed(2)} still owed on bill ${number}.`, 409);
-    }
+    const replaced = value.replacesId ? replaceable(store, requestId, value.replacesId) : null;
+    guardAmount(store, row, amountCents);
+    if (value.releaseNow) guardTransfer(row, value.method);
     const at = new Date().toISOString();
-    store.run(`INSERT INTO payments(id, request_id, method, bank, check_number, check_date, amount_cents, payee, date_prepared, date_released, released_by, received_by, remarks, recorded_by, recorded_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    randomUUID(), requestId, value.method, value.bank, value.checkNumber, value.checkDate, amountCents, value.payee,
-    value.datePrepared, value.dateReleased, actor.fullName, value.receivedBy, value.remarks, actor.fullName, at);
-    store.run('UPDATE requests SET status = ?, settled_at = ?, updated_at = ? WHERE id = ?', status, at, at, requestId);
-    const reference = value.method === 'Check' ? `${value.bank || 'Check'} ${value.checkNumber}` : value.method;
-    store.log(actor, 'release', 'request', requestId, {
-      status,
-      detail: `Payment released to ${value.receivedBy} on ${value.dateReleased} - ${reference} for ${value.amount.toFixed(2)}`,
-      after: shapePayment(store.get('SELECT * FROM payments WHERE request_id = ?', requestId)),
-    });
+    const id = randomUUID();
+    const position = store.get('SELECT COALESCE(MAX(position), 0) + 1 AS n FROM payment_releases WHERE request_id = ?', requestId).n;
+    store.run(`INSERT INTO payment_releases(id, request_id, position, status, method, bank, check_number, check_date, amount_cents, payee,
+        date_prepared, prepared_by, date_released, released_by, received_by, remarks, recorded_by, recorded_at, replaces_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, requestId, position, value.releaseNow ? 'released' : 'prepared', value.method, value.bank, value.checkNumber, value.checkDate,
+    amountCents, value.payee, value.datePrepared, actor.fullName,
+    value.releaseNow ? value.dateReleased : '', value.releaseNow ? actor.fullName : '', value.releaseNow ? value.receivedBy : '',
+    value.remarks, actor.fullName, at, replaced?.id ?? null);
+    const check = store.get('SELECT * FROM payment_releases WHERE id = ?', id);
+    const status = settle(store, row, at);
+    const replacing = replaced ? ` (replaces cancelled payment ${replaced.position}, ${describe(replaced)})` : '';
+    const detail = (value.releaseNow
+      ? `Payment ${position} released to ${value.receivedBy} on ${value.dateReleased} - ${describe(check)} for ${value.amount.toFixed(2)}`
+      : `Payment ${position} prepared - ${describe(check)}${value.checkDate ? ` dated ${value.checkDate}` : ''} for ${value.amount.toFixed(2)}, not yet released`) + replacing;
+    if (replaced) store.log(actor, 'replace', 'check', replaced.id, { status: 'cancelled', detail: `Replaced by payment ${position} - ${describe(check)}` });
+    logCheck(store, actor, value.releaseNow ? 'release' : 'prepare', check, status, detail);
     return getRequest(store, actor, requestId);
   });
 }
 
-export const getPayment = (store, requestId) => {
-  const row = store.get('SELECT * FROM payments WHERE request_id = ?', requestId);
-  return row ? shapePayment(row) : null;
-};
+// Hands over a check that was prepared earlier, such as a post-dated one.
+export function releaseCheck(store, actor, checkId, input) {
+  permit(actor, RELEASER_ROLES);
+  const value = releaseCheckSchema.parse(input);
+  return store.transaction(() => {
+    const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
+    if (check.status !== 'prepared') throw new AppError(`This check is already ${check.status}.`, 409);
+    const row = paymentRequestRow(store, check.request_id);
+    transition('payment', 'release', row.status);
+    guardTransfer(row, check.method);
+    const at = new Date().toISOString();
+    store.run("UPDATE payment_releases SET status = 'released', date_released = ?, released_by = ?, received_by = ?, remarks = CASE WHEN ? = '' THEN remarks ELSE ? END WHERE id = ?",
+      value.dateReleased, actor.fullName, value.receivedBy, value.remarks, value.remarks, checkId);
+    const status = settle(store, row, at);
+    const released = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
+    logCheck(store, actor, 'release', released, status,
+      `Payment ${check.position} released to ${value.receivedBy} on ${value.dateReleased} - ${describe(check)} for ${amountText(check.amount_cents)}`);
+    return getRequest(store, actor, check.request_id);
+  });
+}
+
+// A replacement must name a cancelled check of the same request that nothing has replaced yet.
+function replaceable(store, requestId, checkId) {
+  const old = found(store.get('SELECT * FROM payment_releases WHERE id = ? AND request_id = ?', checkId, requestId), 'Check');
+  if (old.status !== 'cancelled') throw new AppError('Only a cancelled check can be replaced. Cancel it first.', 409);
+  if (store.get('SELECT 1 AS n FROM payment_releases WHERE replaces_id = ?', checkId)) throw new AppError(`Payment ${old.position} has already been replaced.`, 409);
+  return old;
+}
+
+// Cancels one check or transfer - bounced, voided, to be replaced. The record stays, with who
+// cancelled it, when, why and what it was before; the other checks under the request are not
+// touched. Only the Administrator may. If the money had actually gone out and comes back,
+// that is recorded separately as a refund: cancelling is not money recovered.
+export function cancelCheck(store, actor, checkId, input) {
+  permit(actor, ['admin']);
+  const value = cancelCheckSchema.parse(input);
+  return store.transaction(() => {
+    const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
+    if (check.status === 'cancelled') throw new AppError(`Payment ${check.position} is already cancelled.`, 409);
+    const row = paymentRequestRow(store, check.request_id);
+    const at = new Date().toISOString();
+    store.run("UPDATE payment_releases SET status = 'cancelled', previous_status = ?, cancelled_by = ?, cancelled_at = ?, cancel_reason = ? WHERE id = ?",
+      check.status, actor.fullName, at, `${value.reason}: ${value.details}`, checkId);
+    const status = settle(store, row, at);
+    const cancelled = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
+    logCheck(store, actor, 'cancel-check', cancelled, status,
+      `Payment ${check.position} cancelled (was ${check.status}) - ${describe(check)} for ${amountText(check.amount_cents)}. ${value.reason}: ${value.details}`);
+    return getRequest(store, actor, check.request_id);
+  });
+}
+
+// Records money that actually came back, with the document that proves it.
+export function recordRefund(store, actor, requestId, input) {
+  permit(actor, RELEASER_ROLES);
+  const value = refundSchema.parse(input);
+  return store.transaction(() => {
+    const row = paymentRequestRow(store, requestId);
+    assertNotLiquidated(store, requestId);
+    const amountCents = toCentavos(value.amount);
+    const { releasedCents, refundedCents } = paymentFigures(store, requestId);
+    // What went out: released checks, and cancelled ones that had been released (a check
+    // cancelled after it was encashed still paid out).
+    const paidOut = releasedCents + store.get("SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_releases WHERE request_id = ? AND status = 'cancelled' AND previous_status = 'released'", requestId).n;
+    const open = paidOut - refundedCents;
+    if (open <= 0) throw new AppError('Nothing has been paid out on this request, so there is nothing to refund.', 409);
+    if (amountCents > open) throw new AppError(`Only ${amountText(open)} has been paid out and not yet refunded on ${row.number}.`);
+    const at = new Date().toISOString();
+    const documentId = saveAttachment(store, actor, requestId, value.document, at).id;
+    store.run('INSERT INTO payment_refunds(id, request_id, amount_cents, date_received, reference, remarks, document_id, recorded_by, recorded_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      randomUUID(), requestId, amountCents, value.dateReceived, value.reference, value.remarks, documentId, actor.fullName, at);
+    store.log(actor, 'refund', 'request', requestId, {
+      status: row.status,
+      detail: `Refund received: ${value.amount.toFixed(2)} on ${value.dateReceived} - ${value.reference}${value.remarks ? ` - ${value.remarks}` : ''}. Proof: ${value.document.name}`,
+    });
+    return getRequest(store, actor, requestId);
+  });
+}

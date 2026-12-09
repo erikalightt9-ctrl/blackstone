@@ -48,8 +48,8 @@ Two kinds of people use this system, and a third approves without ever signing i
 | --- | --- |
 | **Maker** | Create and edit drafts, submit them, attach documents, follow their own requests through to the payment details, and encode and correct Bank Records |
 | **Approver** | See every request, approve or reject it, and comment. The only role that can approve or reject a request. Never releases money, and sees no bank records, payables or petty cash fund |
-| **Releaser** | Once the Approver has approved a request, release the payment or disburse the cash; cancel any request; approve and fund replenishments; review, correct and void Bank Records |
-| **Administrator / Releaser** | Everything a Releaser does, plus accounts, configuration, the category master list, opening the fund and documented fund adjustments |
+| **Releaser** | Once the Approver has approved a request, release the payment or disburse the cash; cancel a request before it is approved; approve and fund replenishments; review, correct and void Bank Records |
+| **Administrator / Releaser** | Everything a Releaser does, plus cancelling a request or a single check after approval or release (with a reason, never deleting it), accounts, configuration, the category master list, opening the fund and documented fund adjustments |
 | **Viewer** | Read-only access to every request and to Bank Records, including printing every form, report and attached document |
 
 **The petty cash fund balance is restricted.** A maker files petty cash requests but is never
@@ -90,12 +90,21 @@ An Approver can never approve or reject a request they prepared themselves.
               Maker                     Approver          Releaser
 Payment   Draft → For Approval ─────────────→ Approved → Released
 Petty cash Draft → For Approval ─────────────→ Approved → Disbursed
-                       ↘ Rejected                      ↘ Cancelled (from any live status)
+                       ↘ Rejected                      ↘ Cancelled (after approval: Administrator only)
 ```
 
 Releasing a payment records the check or transfer details **and** the release in one step, as
 a payment record attached to the approved request. Disbursing petty cash reduces the fund in
 the same single step.
+
+### Liquidation
+
+Once money has gone out on any request, it is **For Liquidation**. The person who filed it
+adds each expense with its receipt and submits (**Liquidation Submitted**). Unused money is
+handed back and recorded by a Releaser: a return to the fund for petty cash, a refund for a
+Payment Request. Only that record increases the fund. A Releaser other than the filer then
+verifies (**Liquidated**) when nothing is left to account for, or returns it for correction
+with remarks. Expenses are never deleted: one entered by mistake is struck out and kept.
 
 - A request is editable **only** while it is a Draft. This is enforced by the service *and* by
   database triggers on the expense lines.

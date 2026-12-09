@@ -56,7 +56,8 @@ export const decisionSchema = z.object({ remarks: optionalText(2000) }).strict()
 export const commentSchema = z.object({ text: text(2000).refine(v => v.length >= 3, 'Write a comment of at least three characters') }).strict();
 export const cancelSchema = z.object({ reason: text(2000).refine(v => v.length >= 5, 'Give a cancellation reason of at least five characters') }).strict();
 
-// Releasing a payment captures the check or transfer details and the release together.
+// One check or transfer against a Payment Request. Released at once (the default), or only
+// prepared - a post-dated check written now and handed over later - with releaseNow false.
 export const releaseSchema = z.object({
   method: z.enum(PAYMENT_METHODS),
   bank: optionalText(160),
@@ -65,10 +66,63 @@ export const releaseSchema = z.object({
   amount: positivePeso,
   payee: text(160),
   datePrepared: isoDate,
+  dateReleased: optionalDate,
+  receivedBy: optionalText(160),
+  remarks: optionalText(2000),
+  releaseNow: z.boolean().default(true),
+  replacesId: z.string().uuid().optional(),
+}).strict()
+  .refine(v => v.method !== 'Check' || (v.checkNumber && v.checkDate), 'A check payment needs a check number and check date.')
+  .refine(v => !v.releaseNow || (v.dateReleased && v.receivedBy), 'Enter the date released and who received it, or keep the check as prepared.');
+
+// A file carried inside a JSON body (base64), for proofs and receipts.
+const attachment = missing => z.object({
+  name: text(200),
+  mime: z.string().trim().regex(/^[-\w.+]+\/[-\w.+]+$/, 'Unsupported file type').max(120),
+  content: z.string().min(1, missing).max(9_500_000),
+}, { error: missing }).strict();
+
+// Why a single check is cancelled. The others under the same request are not affected.
+export const CHECK_CANCEL_REASONS = [
+  'The bank rejected or did not accept the check',
+  'The payment or transaction will no longer proceed',
+  'Cancelled by the requester or management after release',
+  'The check needs to be replaced',
+  'Other',
+];
+export const cancelCheckSchema = z.object({
+  reason: z.enum(CHECK_CANCEL_REASONS),
+  details: text(2000).refine(v => v.length >= 5, 'Describe what happened in at least five characters'),
+}).strict();
+
+// Money that actually came back on a Payment Request, with its proof. Cancelling a request or
+// a check never counts as money recovered; only this does.
+export const refundSchema = z.object({
+  amount: positivePeso,
+  dateReceived: isoDate,
+  reference: text(160),
+  remarks: optionalText(2000),
+  document: attachment('Attach the proof of the refund'),
+}).strict();
+
+// Liquidation: what the money released was spent on, each expense with its receipt.
+export const expenseSchema = z.object({
+  expenseDate: isoDate,
+  description: text(400),
+  amount: positivePeso,
+  receipt: attachment('Attach the receipt for this expense'),
+}).strict();
+export const liquidationReviewSchema = z.object({ remarks: optionalText(2000) }).strict();
+export const liquidationReturnSchema = z.object({
+  remarks: text(2000).refine(v => v.length >= 5, 'Say what needs correcting in at least five characters'),
+}).strict();
+
+// Handing over a check that was prepared earlier.
+export const releaseCheckSchema = z.object({
   dateReleased: isoDate,
   receivedBy: text(160),
   remarks: optionalText(2000),
-}).strict().refine(v => v.method !== 'Check' || (v.checkNumber && v.checkDate), 'A check payment needs a check number and check date.');
+}).strict();
 
 export const disburseSchema = z.object({
   entryDate: isoDate,
@@ -80,6 +134,7 @@ export const returnSchema = z.object({
   entryDate: isoDate,
   amount: positivePeso,
   reason: text(2000),
+  receivedBy: optionalText(160),
 }).strict();
 
 export const adjustmentSchema = z.object({
