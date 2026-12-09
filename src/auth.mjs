@@ -16,7 +16,7 @@ const equal = (a, b) => {
   const x = Buffer.from(String(a ?? '')), y = Buffer.from(String(b ?? ''));
   return x.length === y.length && timingSafeEqual(x, y);
 };
-export const shapeUser = row => ({ id: row.id, username: row.username, fullName: row.full_name, email: row.email || '', role: row.role, disabled: !!row.disabled });
+export const shapeUser = row => ({ id: row.id, username: row.username, fullName: row.full_name, email: row.email || '', role: row.role, disabled: !!row.disabled, seesFundBalance: !!row.sees_fund_balance });
 export const RESET_MINUTES = 60;
 
 const WATCHER = { id: 'system', fullName: 'System', role: 'admin' };
@@ -44,8 +44,8 @@ export async function addUser(store, input, actor = null) {
     if (!actor && value.role !== 'admin') throw new AppError('The first account must be an administrator.');
     if (store.get('SELECT id FROM users WHERE username = ?', value.username)) throw new AppError('That username already exists.', 409);
     if (store.get('SELECT id FROM users WHERE email = ?', value.email)) throw new AppError(`${value.email} is already registered to another account.`, 409);
-    const user = { id: randomUUID(), username: value.username, fullName: value.fullName, email: value.email, role: value.role, disabled: false };
-    store.run('INSERT INTO users(id, username, full_name, email, password_hash, role) VALUES(?,?,?,?,?,?)', user.id, user.username, user.fullName, user.email, hash, user.role);
+    const user = { id: randomUUID(), username: value.username, fullName: value.fullName, email: value.email, role: value.role, disabled: false, seesFundBalance: value.seesFundBalance };
+    store.run('INSERT INTO users(id, username, full_name, email, password_hash, role, sees_fund_balance) VALUES(?,?,?,?,?,?,?)', user.id, user.username, user.fullName, user.email, hash, user.role, user.seesFundBalance ? 1 : 0);
     store.log(actor || user, 'create', 'user', user.id, { detail: `Account ${user.username} registered as ${user.role} for ${user.email}`, after: user });
     return user;
   });
@@ -84,7 +84,7 @@ export async function login(store, username, password, clientKey) {
 export function session(store, cookie = '') {
   const token = String(cookie).split(';').map(v => v.trim()).find(v => v.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
-  const row = store.get(`SELECT s.csrf, s.expires, u.id, u.username, u.full_name, u.email, u.role, u.disabled
+  const row = store.get(`SELECT s.csrf, s.expires, u.id, u.username, u.full_name, u.email, u.role, u.disabled, u.sees_fund_balance
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`, hashToken(token));
   if (!row || row.disabled || row.expires < Date.now()) return null;
   return { user: shapeUser(row), csrf: row.csrf, tokenHash: hashToken(token) };
@@ -154,8 +154,8 @@ export function updateUser(store, actor, id, input) {
     }
     // Nothing anywhere is filed under the username - requests, the ledger and the history all
     // key on the account's id - so renaming is a label change and carries no history with it.
-    store.run('UPDATE users SET username = ?, full_name = ?, email = ?, role = ? WHERE id = ?',
-      value.username, value.fullName, value.email, value.role, id);
+    store.run('UPDATE users SET username = ?, full_name = ?, email = ?, role = ?, sees_fund_balance = ? WHERE id = ?',
+      value.username, value.fullName, value.email, value.role, (value.seesFundBalance ?? before.seesFundBalance) ? 1 : 0, id);
     const after = shapeUser(store.get('SELECT * FROM users WHERE id = ?', id));
     const changed = Object.keys(after).filter(key => before[key] !== after[key]);
     store.log(actor, 'update', 'user', id, { detail: `Account ${after.username} updated: ${changed.map(k => `${k} "${before[k]}" to "${after[k]}"`).join('; ') || 'no change'}`, before, after });

@@ -4,7 +4,7 @@ import { toCentavos, toPeso } from './money.mjs';
 import { STATUSES, STATUS_LABELS } from './workflow.mjs';
 import { seesAllRequests, linesOf } from './requests.mjs';
 import { balanceCentavos } from './pettycash.mjs';
-import { PETTY_CASH_FUND_ROLES } from './defaults.mjs';
+import { PETTY_CASH_FUND_ROLES, seesFundBalance } from './defaults.mjs';
 import { bankSummary } from './bank.mjs';
 import { payablesSummary } from './payables.mjs';
 
@@ -102,15 +102,18 @@ export function dashboard(store, actor) {
   // The fund balance, and every figure that would reveal it, is left out entirely for a
   // maker: omitted from the payload rather than hidden in the page.
   const seesFund = PETTY_CASH_FUND_ROLES.includes(actor.role);
+  const seesBalance = seesFundBalance(actor);
   const replenishments = seesFund ? store.all('SELECT status, COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS amount FROM replenishments GROUP BY status') : [];
   return {
     payment: build('payment'),
     pettyCash: {
       ...build('petty_cash'),
-      seesFund,
-      ...(seesFund ? {
+      seesFund, seesBalance,
+      ...(seesBalance ? {
         balance: toPeso(balanceCentavos(store)),
         fundOpened: !!store.get('SELECT 1 AS open FROM ledger LIMIT 1'),
+      } : {}),
+      ...(seesFund ? {
         replenishments: Object.fromEntries(replenishments.map(r => [r.status, { count: r.n, amount: toPeso(r.amount) }])),
         replenishedTotal: toPeso(replenishments.filter(r => r.status === 'funded').reduce((sum, r) => sum + r.amount, 0)),
       } : {}),

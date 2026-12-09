@@ -79,6 +79,10 @@ export const BANK_OPENING_TYPE = 'Opening Balance';
 // The petty cash fund balance is a restricted figure. A maker records requests against it but
 // is never shown what is in the box.
 export const PETTY_CASH_FUND_ROLES = ['admin', 'approver', 'viewer'];
+// Who sees the petty cash balance figure: everyone with the fund, and any other account an
+// administrator has ticked "Can see the petty cash balance" for. The tick shows the balance
+// only - never the ledger, the replenishments or the fund screen.
+export const seesFundBalance = actor => PETTY_CASH_FUND_ROLES.includes(actor.role) || actor.seesFundBalance === true;
 export const BANK_RECORD_ROLES = ['admin', 'approver', 'maker'];
 // Who may open a bank or a bank account, rename one, or take one out of use. Makers encode
 // against the accounts but do not decide which accounts the company has.

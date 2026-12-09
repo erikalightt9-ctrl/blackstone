@@ -285,7 +285,8 @@ function renderTopbar() {
       <input id="global-search" type="search" placeholder="Search anything&hellip;" autocomplete="off" aria-label="Search requests and bills" value="${esc(searchValue)}"><kbd>/</kbd>
       <div class="popover hidden" id="search-results"></div></div>
     <div class="top-actions">
-      ${boot.dashboard.pettyCash.seesFund ? `<button class="balance-pill" data-go="fund" title="Open the petty cash fund"><span>Petty cash on hand</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></button>` : ''}
+      ${boot.dashboard.pettyCash.seesFund ? `<button class="balance-pill" data-go="fund" title="Open the petty cash fund"><span>Petty cash on hand</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></button>`
+        : boot.dashboard.pettyCash.seesBalance ? `<div class="balance-pill" title="Petty cash fund balance"><span>Petty cash on hand</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></div>` : ''}
       <div class="pop-wrap"><button class="icon-btn" id="bell" aria-label="${urgent} item${urgent === 1 ? '' : 's'} need attention" aria-haspopup="true">${icon('bell')}${urgent ? `<span class="dot-count">${urgent}</span>` : ''}</button>
         <div class="popover wide hidden" id="bell-menu"><div class="pop-head">Needs attention</div>
           ${alerts.length ? alerts.map((alert, index) => `<button class="pop-item ${alert.tone || ''}" data-alert="${index}">${icon(alert.icon)}<span>${esc(alert.title)}<small>${esc(alert.note)}</small></span><span class="pop-amount">${money(alert.amount)}</span></button>`).join('')
@@ -499,8 +500,8 @@ function headline({ payment, pettyCash, payables }) {
     `<button class="summary-item${hero ? ' hero' : ''}${urgent ? ' urgent' : ''}" data-go="${go}"${status !== undefined ? ` data-status="${esc(status)}"` : ''}>
       <span class="summary-mark ${mark}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[iconName]}</svg></span>
       <div><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>${flag ? `<span class="flag">${esc(flag)}</span>` : ''}</button>`;
-  const first = pettyCash.seesFund
-    ? card({ go: 'fund', mark: '', iconName: 'fund', label: 'Petty cash on hand', value: money(pettyCash.balance), note: pettyCash.fundOpened ? 'Current fund balance' : 'Fund not yet opened', hero: true })
+  const first = pettyCash.seesBalance
+    ? card({ go: pettyCash.seesFund ? 'fund' : 'petty_cash', mark: '', iconName: 'fund', label: 'Petty cash on hand', value: money(pettyCash.balance), note: pettyCash.fundOpened ? 'Current fund balance' : 'Fund not yet opened', hero: true })
     : payables
       ? card({ go: 'payables', status: 'open', mark: '', iconName: 'payables', label: 'Payables outstanding', value: money(payables.outstanding), note: `${plural(payables.openCount, 'bill')} open`, hero: true })
       : card({ go: 'payment', status: '', mark: '', iconName: 'payment', label: 'Payment requests filed', value: money(payment.totalAmount), note: plural(payment.total, 'request'), hero: true });
@@ -677,7 +678,7 @@ async function renderSettings(host) {
       <div class="scroll"><table><thead><tr><th>Registered email</th><th>Name</th><th>Username</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
         ${users.map(user => `<tr><td><strong>${esc(user.email || '\u2014 not registered')}</strong></td>
           <td>${esc(user.fullName)}</td><td>${esc(user.username)}</td>
-          <td>${esc(boot.roles.find(r => r.id === user.role)?.label || user.role)}</td>
+          <td>${esc(boot.roles.find(r => r.id === user.role)?.label || user.role)}${user.seesFundBalance ? '<small>Sees petty cash balance</small>' : ''}</td>
           <td>${badge(user.disabled ? 'cancelled' : 'approved', user.disabled ? 'Disabled' : 'Active')}</td>
           <td class="right"><button class="small" data-edit-user="${user.id}">Edit</button>
             <button class="small" data-reset="${user.id}">Send reset link</button>
@@ -755,17 +756,20 @@ function userDialog(user = null) {
       <label class="field">Full name<input id="fullName" autocomplete="off" value="${esc(user?.fullName || '')}"><small>Printed on the request as Maker or Releaser.</small></label>
       <label class="field">Role<select id="role">${boot.roles.map(role => `<option value="${role.id}"${role.id === user?.role ? ' selected' : ''}>${esc(role.label)}</option>`).join('')}</select></label>
       <label class="field">Username<input id="username" autocomplete="off" value="${esc(user?.username || '')}"><small>A short name they may sign in with instead of the email. Renaming is safe: nothing is filed under it.</small></label>
+      <label class="field full check"><input type="checkbox" id="seesFundBalance"${user?.seesFundBalance ? ' checked' : ''}> Can see the petty cash balance
+        <small>For requesters: shows the current balance of the petty cash fund only, not its ledger. Releasers, Administrators and Viewers always see it.</small></label>
       ${user ? '' : '<label class="field">First password<input type="password" id="password" autocomplete="new-password"><small>At least 12 characters. They can change it, or use a reset link.</small></label>'}
     </div>`, `<button id="cancel">Cancel</button><button class="primary" id="save">${user ? 'Save account' : 'Register account'}</button>`, { required: ['password'] });
   dialog.querySelector('#cancel').addEventListener('click', closeDialog);
   dialog.querySelector('#save').addEventListener('click', async () => {
     const value = id => dialog.querySelector(`#${id}`)?.value.trim() || '';
     try {
-      if (user) await api(`/users/${user.id}`, { username: value('username'), fullName: value('fullName'), email: value('email'), role: value('role') });
+      const seesFundBalance = dialog.querySelector('#seesFundBalance').checked;
+      if (user) await api(`/users/${user.id}`, { username: value('username'), fullName: value('fullName'), email: value('email'), role: value('role'), seesFundBalance });
       else {
         await api('/users', {
           username: value('username'), fullName: value('fullName'), email: value('email'),
-          role: value('role'), password: dialog.querySelector('#password').value,
+          role: value('role'), password: dialog.querySelector('#password').value, seesFundBalance,
         });
       }
       closeDialog(); toast(user ? 'Account updated.' : 'Account registered.');

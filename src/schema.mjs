@@ -229,9 +229,10 @@ export const userSchema = z.object({
   email,
   password: z.string().min(12, 'Use a password of at least 12 characters').max(200),
   role: z.enum(ROLES),
+  seesFundBalance: z.boolean().default(false),
 }).strict();
 
-export const userUpdateSchema = z.object({ username, fullName: text(160), email, role: z.enum(ROLES) }).strict();
+export const userUpdateSchema = z.object({ username, fullName: text(160), email, role: z.enum(ROLES), seesFundBalance: z.boolean().optional() }).strict();
 export const resetRequestSchema = z.object({ identifier: z.string().trim().min(1).max(200) }).strict();
 export const resetRedeemSchema = z.object({
   token: z.string().trim().regex(/^[a-f0-9]{64}$/, 'That reset link is not valid.'),

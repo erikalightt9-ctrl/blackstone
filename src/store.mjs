@@ -194,6 +194,8 @@ export class Store {
     // added to an existing database too rather than only to a new one.
     const columns = new Set(this.db.prepare('PRAGMA table_info(users)').all().map(column => column.name));
     if (!columns.has('email')) this.db.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+    // Ticked by an administrator for a requester who may see the petty cash balance.
+    if (!columns.has('sees_fund_balance')) this.db.exec('ALTER TABLE users ADD COLUMN sees_fund_balance INTEGER NOT NULL DEFAULT 0');
     // Unique, but only among addresses that are actually set: accounts predating this column
     // have an empty one and must not collide with each other.
     this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS user_email ON users(email) WHERE email <> ''");
