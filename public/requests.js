@@ -111,6 +111,11 @@ export function createRequestsView(ctx) {
   // A status badge in the list opens a menu of what may be done with that transaction now,
   // the same choices as the buttons in its window, plus opening the window itself. An
   // approved payment's release is offered as Fully released or Partially released.
+  // A Releaser hands over checks while the request is approved or released: the Approver's
+  // "Signed" makes it Fully Released before the check reaches the payee.
+  const mayHandOver = request => (request.actions || []).includes('release')
+    || (['admin', 'approver'].includes(auth().user.role) && ['approved', 'partial', 'paid'].includes(request.status));
+
   // An approved payment's release, as the Releaser thinks of it.
   const RELEASE_CHOICES = [['release:issued', 'Check issued', 'Prepared, awaiting signature'], ['release:disbursed', 'Disbursed', 'Signed and handed over to the payee']];
   async function quickMenu(button) {
@@ -118,9 +123,20 @@ export function createRequestsView(ctx) {
     const id = button.dataset.quick;
     let request;
     try { request = await api(`/requests/${id}`); } catch (error) { fail(error); return; }
-    const choices = (request.actions || []).flatMap(action => action === 'release' && kind === 'payment'
-      ? RELEASE_CHOICES
-      : [[action, action === 'approve' && isApprover() ? 'Approve' : action === 'disburse' ? 'Disbursed' : action === 'cancel' ? 'Cancelled' : ACTION_LABELS[action] || action, '']]);
+    const remaining = request.paymentSummary?.available ?? request.total;
+    // Checks already recorded: sign them (the Approver) or hand them over (a Releaser).
+    const onFile = kind !== 'payment' ? [] : (request.checks || []).flatMap(check => {
+      const name = check.method === 'Check' && check.checkNumber ? `check ${check.checkNumber}` : check.method;
+      if (check.status === 'prepared' && check.method === 'Check') {
+        return request.canSignChecks ? [[`sign:${check.id}`, `Signed - ${name}`, 'Sir VCC or Sir Demry has signed it']]
+          : [[`wait:${check.id}`, `Awaiting signature - ${name}`, 'The Approver clicks Signed once it is signed']];
+      }
+      if ((check.status === 'prepared' || check.status === 'signed') && mayHandOver(request)) return [[`handover:${check.id}`, `Disbursed - ${name}`, 'Handed over to the payee']];
+      return [];
+    });
+    const choices = [...onFile, ...(request.actions || []).flatMap(action => action === 'release' && kind === 'payment'
+      ? (remaining > 0 ? RELEASE_CHOICES : [])
+      : [[action, action === 'approve' && isApprover() ? 'Approve' : action === 'disburse' ? 'Disbursed' : action === 'cancel' ? 'Cancelled' : ACTION_LABELS[action] || action, '']])];
     // Cancelling an approved request is the Administrator's; others see why it is unavailable.
     if (['approved', 'partial'].includes(request.status) && !(request.actions || []).includes('cancel')) choices.push(['cancel:locked', 'Cancelled', 'Administrator only, once approved']);
     // Cancel and reject go last, away from the everyday choices.
@@ -131,7 +147,7 @@ export function createRequestsView(ctx) {
     menu.className = 'quick-menu';
     menu.setAttribute('role', 'menu');
     menu.innerHTML = `<div class="quick-menu-head">${esc(request.number)} &middot; ${esc(request.statusLabel)}</div>`
-      + choices.map(([choice, label, note]) => `<button type="button" role="menuitem" data-choice="${choice}"${choice === 'cancel:locked' ? ' disabled' : choice === 'cancel' || choice === 'reject' ? ' class="danger"' : ''}><strong>${esc(label)}</strong>${note && choice !== 'open' ? `<small>${esc(note)}</small>` : ''}</button>`).join('');
+      + choices.map(([choice, label, note]) => `<button type="button" role="menuitem" data-choice="${choice}"${choice === 'cancel:locked' || choice.startsWith('wait:') ? ' disabled' : choice === 'cancel' || choice === 'reject' ? ' class="danger"' : ''}><strong>${esc(label)}</strong>${note && choice !== 'open' ? `<small>${esc(note)}</small>` : ''}</button>`).join('');
     document.body.append(menu);
     const box = button.getBoundingClientRect();
     menu.style.top = `${window.scrollY + box.bottom + 6}px`;
@@ -143,6 +159,8 @@ export function createRequestsView(ctx) {
       document.removeEventListener('click', close, true);
       const [action, mode = ''] = item.dataset.choice.split(':');
       if (action === 'open') detail(id);
+      else if (action === 'sign') signLater(request, mode);
+      else if (action === 'handover') releaseLater(request, mode);
       else act(request, action, '', { mode });
     }));
   }
@@ -390,7 +408,7 @@ export function createRequestsView(ctx) {
   function checksSection(request) {
     const s = request.paymentSummary;
     const cur = value => amount(value, request.currency);
-    const canRelease = (request.actions || []).includes('release');
+    const canRelease = mayHandOver(request);
     return `<h3 class="section-gap">Checks and payments</h3>
       <dl class="detail-grid">
         <div><dt>Approved amount</dt><dd>${cur(s.approved)}</dd></div>
@@ -596,6 +614,19 @@ export function createRequestsView(ctx) {
       `<button id="back">Back</button><button class="primary" id="confirm">${esc(spec.title)}</button>`,
       { required: action === 'release' ? ['payee'] : [] });
     document.querySelector('#back').addEventListener('click', () => detail(request.id));
+    if (action === 'release') {
+      const show = (id, visible) => document.querySelector(`#${id}`)?.closest('label')?.classList.toggle('hidden', !visible);
+      const sync = () => {
+        const stage = STAGES.find(s => s.label === document.querySelector('#stage').value)?.id;
+        const isCheck = document.querySelector('#method').value === 'Check';
+        for (const id of ['bank', 'checkNumber', 'checkDate']) show(id, isCheck);
+        for (const id of ['signedBy', 'dateSigned']) show(id, isCheck && stage !== 'prepared');
+        for (const id of ['dateReleased', 'receivedBy']) show(id, stage === 'released');
+      };
+      document.querySelector('#stage').addEventListener('change', sync);
+      document.querySelector('#method').addEventListener('change', sync);
+      sync();
+    }
     document.querySelector('#confirm').addEventListener('click', () => {
       const body = {};
       for (const [id, label, type] of spec.fields) {
