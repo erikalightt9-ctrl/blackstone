@@ -672,3 +672,19 @@ tr.muted td { color: var(--muted, #888); }
 .module.check-tiles .tile span { font-size: 14.5px; font-weight: 600; color: var(--ink); margin-top: 4px; }
 .module.check-tiles .tile em { font-size: 13px; }
 .module.check-tiles .tile strong { font-size: 22px; }
+
+/* An approved request's badge in the list opens the release menu. */
+.badge-button { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; cursor: pointer; border-radius: var(--r-pill); }
+.badge-button .caret { font-size: 10px; color: var(--muted); }
+.badge-button:hover .badge, .badge-button:focus-visible .badge { box-shadow: 0 0 0 2px var(--brand-soft); border-color: var(--brand); }
+.quick-menu { position: absolute; z-index: 50; min-width: 220px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(15, 23, 42, .16); padding: 6px; display: grid; gap: 2px; }
+.quick-menu button { display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; background: none; border-radius: 8px; cursor: pointer; }
+.quick-menu button:hover, .quick-menu button:focus-visible { background: var(--brand-soft); }
+.quick-menu strong { display: block; font-size: 13.5px; color: var(--ink); }
+.quick-menu small { display: block; font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+/* In the request lists only the reference and the status are clickable. */
+button.ref-link { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; text-align: left; }
+button.ref-link:hover, button.ref-link:focus-visible { text-decoration: underline; }
+.quick-menu-head { padding: 6px 12px 8px; font-size: 11px; font-weight: 700; letter-spacing: .3px; color: var(--muted); text-transform: uppercase; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.quick-menu button.danger strong { color: var(--red); }

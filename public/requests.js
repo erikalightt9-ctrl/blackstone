@@ -71,7 +71,8 @@ export function createRequestsView(ctx) {
     host.querySelector('[data-go-fund]')?.addEventListener('click', () => ctx.setPage('fund'));
     host.querySelector('#apply').addEventListener('click', apply);
     host.querySelector('#clear').addEventListener('click', () => { filters = { text: '', status: '', from: '', to: '', categoryId: '' }; render(host, kind); });
-    host.querySelectorAll('[data-id]').forEach(row => row.addEventListener('click', () => detail(row.dataset.id)));
+    host.querySelectorAll('button[data-id]').forEach(button => button.addEventListener('click', () => detail(button.dataset.id)));
+    host.querySelectorAll('[data-quick]').forEach(button => button.addEventListener('click', () => quickMenu(button)));
     host.querySelector('#f-text').addEventListener('keydown', event => { if (event.key === 'Enter') apply(); });
   }
   // The module's figures at a glance, one card per stage; a card filters the list to it.
@@ -107,17 +108,52 @@ export function createRequestsView(ctx) {
     render(host, kind);
   }
 
+  // A status badge in the list opens a menu of what may be done with that transaction now,
+  // the same choices as the buttons in its window, plus opening the window itself. An
+  // approved payment's release is offered as Fully released or Partially released.
+  const RELEASE_CHOICES = [['release:full', 'Fully released', 'Pay the whole remaining amount'], ['release:partial', 'Partially released', 'Pay part of it now']];
+  async function quickMenu(button) {
+    document.querySelector('.quick-menu')?.remove();
+    const id = button.dataset.quick;
+    let request;
+    try { request = await api(`/requests/${id}`); } catch (error) { fail(error); return; }
+    const choices = (request.actions || []).flatMap(action => action === 'release' && kind === 'payment'
+      ? RELEASE_CHOICES
+      : [[action, action === 'approve' && isApprover() ? 'Approve' : action === 'disburse' ? 'Disbursed' : ACTION_LABELS[action] || action, '']]);
+    // Cancel and reject go last, away from the everyday choices.
+    choices.sort((x, y) => ['cancel', 'reject'].includes(x[0]) - ['cancel', 'reject'].includes(y[0]));
+    choices.push(['open', 'Open details', `${request.number} · ${request.statusLabel}`]);
+    const menu = document.createElement('div');
+    menu.className = 'quick-menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = `<div class="quick-menu-head">${esc(request.number)} &middot; ${esc(request.statusLabel)}</div>`
+      + choices.map(([choice, label, note]) => `<button type="button" role="menuitem" data-choice="${choice}"${choice === 'cancel' || choice === 'reject' ? ' class="danger"' : ''}><strong>${esc(label)}</strong>${note && choice !== 'open' ? `<small>${esc(note)}</small>` : ''}</button>`).join('');
+    document.body.append(menu);
+    const box = button.getBoundingClientRect();
+    menu.style.top = `${window.scrollY + box.bottom + 6}px`;
+    menu.style.left = `${Math.max(8, Math.min(window.scrollX + box.left, window.scrollX + document.documentElement.clientWidth - menu.offsetWidth - 8))}px`;
+    const close = event => { if (!menu.contains(event.target)) { menu.remove(); document.removeEventListener('click', close, true); } };
+    setTimeout(() => document.addEventListener('click', close, true));
+    menu.querySelectorAll('[data-choice]').forEach(item => item.addEventListener('click', () => {
+      menu.remove();
+      document.removeEventListener('click', close, true);
+      const [action, mode = ''] = item.dataset.choice.split(':');
+      if (action === 'open') detail(id);
+      else act(request, action, '', { mode });
+    }));
+  }
+
   const table = rows => `<table><thead><tr><th>Reference</th><th>Date</th><th>Requested by</th><th>Payee</th><th>Purpose</th>
       ${kind === 'payment' ? '<th>Check</th>' : ''}<th>Status</th><th class="right">Amount</th></tr></thead><tbody>
-    ${rows.map(row => `<tr class="clickable" data-id="${row.id}">
-      <td><span class="ref">${esc(row.number)}</span></td>
+    ${rows.map(row => `<tr>
+      <td><button type="button" class="ref ref-link" data-id="${row.id}" title="Open ${esc(row.number)}">${esc(row.number)}</button></td>
       <td>${esc(row.dateRequested)}</td>
       <td>${esc(row.requestedBy)}</td>
       <td>${esc(row.payee || row.requestedBy)}</td>
       <td>${esc((row.purpose || '').slice(0, 70))}${row.comments ? `<small class="has-comments">${row.comments} comment${row.comments === 1 ? '' : 's'} for your attention</small>` : ''}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
       ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}
         ${(row.pendingChecks || []).map(check => `<div>${esc(check.checkNumber || check.method)}</div>`).join('')}</td>` : ''}
-      <td>${badge(row.status, row.statusLabel)}${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
+      <td><button type="button" class="badge-button" data-quick="${row.id}" title="Change the status of ${esc(row.number)}">${badge(row.status, row.statusLabel)}<span class="caret" aria-hidden="true">&#9662;</span></button>${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
         </td>
       <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
   </tbody></table>`;
@@ -524,12 +560,12 @@ export function createRequestsView(ctx) {
       note: `Confirm that you have checked this account belongs to ${request.payee || 'the payee'}: ${request.payeeBank}, account name ${request.payeeAccountName}, account number ${request.payeeAccountNumber}. Your name and the time are recorded. A transfer cannot be released until this is done.`,
       fields: [],
     }),
-    release: (request, replaced) => ({
-      title: replaced ? `Replace payment ${replaced.number}` : 'Add check / payment',
+    release: (request, replaced, mode) => ({
+      title: replaced ? `Replace payment ${replaced.number}` : mode === 'full' ? 'Fully released' : mode === 'partial' ? 'Partially released' : 'Add check / payment',
       note: `${replaced ? `Replacement for cancelled payment ${replaced.number} (${replaced.method} ${replaced.checkNumber || ''}, ${money(replaced.amount)}). ` : ''}One check or transfer under ${request.number}. A request may be paid by several, post-dated ones included. ${money(request.paymentSummary?.available ?? request.total)} can still be paid against the approved ${money(request.total)}. A check is normally recorded as "Prepared only", then marked signed once an authorized signatory (${boot().signatories.join(" or ")}) has signed it, then released when it is handed over.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
       fields: [['stage', 'Stage', 'select', STAGES.map(s => s.label), STAGES[0].label],
         ['method', 'Payment method', 'select', boot().paymentMethods, request.paymentMethod], ['bank', 'Bank', 'text', null, request.payeeBank], ['checkNumber', 'Check number', 'text'],
-        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, replaced?.amount ?? request.paymentSummary?.available ?? request.total],
+        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, mode === 'partial' ? '' : replaced?.amount ?? request.paymentSummary?.available ?? request.total],
         ['payee', 'Payee', 'text', null, request.payee || request.requestedBy],
         ['datePrepared', 'Date prepared', 'date', null, today()],
         ['signedBy', 'Signed by (checks)', 'select', boot().signatories, request.finalApprover], ['dateSigned', 'Date signed', 'date', null, today()],
@@ -540,12 +576,12 @@ export function createRequestsView(ctx) {
     return: request => ({ title: 'Record return to the fund', note: 'A return is recorded as its own ledger entry. The original disbursement is never altered.', fields: [['entryDate', 'Date returned', 'date', null, today()], ['amount', 'Amount returned', 'number', null, request.liquidation ? Math.max(request.liquidation.remaining, 0) : request.total], ['receivedBy', 'Received by', 'text'], ['reason', 'Reason', 'textarea']] }),
   };
 
-  function act(request, action, replacesId = '') {
+  function act(request, action, replacesId = '', { mode = '' } = {}) {
     if (action === 'refund') { refundDialog(request); return; }
     const build = FORMS[action];
     if (!build) { send(request, action, {}); return; }
     const replaced = replacesId ? request.checks.find(c => c.id === replacesId) : null;
-    const spec = build(request, replaced);
+    const spec = build(request, replaced, mode);
     const field = ([id, label, type, options, value]) => {
       if (type === 'textarea') return `<label class="field full">${esc(label)}<textarea id="${id}"></textarea></label>`;
       if (type === 'select') return `<label class="field">${esc(label)}<select id="${id}">${options.map(option => `<option${option === value ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
@@ -575,6 +611,9 @@ export function createRequestsView(ctx) {
         if (body.method !== 'Check' || body.stage === 'prepared') { body.signedBy = ''; body.dateSigned = ''; }
         if (body.method !== 'Check' && body.stage === 'signed') { toast('Only checks are signed. Choose "Prepared only" or "Released now" for this payment method.', true); return; }
         if (replacesId) body.replacesId = replacesId;
+        const remaining = request.paymentSummary?.available ?? request.total;
+        if (mode === 'full' && body.amount < remaining) { toast(`Fully released pays the whole remaining ${money(remaining)}. Use Partially released for less.`, true); return; }
+        if (mode === 'partial' && !(body.amount > 0 && body.amount < remaining)) { toast(`Enter less than the remaining ${money(remaining)}. Use Fully released for the whole amount.`, true); document.querySelector('#amount')?.focus(); return; }
       }
       send(request, action, body);
     });
