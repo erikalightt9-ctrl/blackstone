@@ -88,6 +88,14 @@ export function allMatching(store, actor, input = {}) {
     .map(row => summary(store, row, true));
 }
 
+// The petty cash balance as people see it: cash on hand less what is approved and not yet
+// disbursed (across every requester), so an approval lowers it at once.
+function availableFund(store) {
+  const onHand = balanceCentavos(store);
+  const committed = store.get("SELECT COALESCE(SUM(total_cents), 0) AS n FROM requests WHERE kind = 'petty_cash' AND status = 'approved'").n;
+  return { balance: toPeso(onHand - committed), onHand: toPeso(onHand), committed: toPeso(committed) };
+}
+
 export function dashboard(store, actor) {
   const { sql, params } = clauses(store, actor, searchSchema.parse({}));
   const counts = store.all(`SELECT kind, status, currency, COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS amount FROM requests r WHERE ${sql} GROUP BY kind, status, currency`, ...params);
@@ -133,8 +141,8 @@ export function dashboard(store, actor) {
     pettyCash: {
       ...build('petty_cash'),
       seesFund, seesBalance,
+      ...(seesBalance ? availableFund(store) : {}),
       ...(seesBalance ? {
-        balance: toPeso(balanceCentavos(store)),
         fundOpened: !!store.get('SELECT 1 AS open FROM ledger LIMIT 1'),
       } : {}),
       ...(seesFund ? {

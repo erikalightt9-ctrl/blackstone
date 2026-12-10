@@ -250,6 +250,9 @@ function renderNav() {
   nav.querySelectorAll('[data-page]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page)));
 }
 
+// The balance pill's tooltip: what the available figure is made of.
+const fundTitle = fund => fund.committed ? `Cash on hand ${money(fund.onHand)}, less ${money(fund.committed)} approved and not yet disbursed` : `Cash on hand ${money(fund.onHand)}`;
+
 // What needs someone's attention, most urgent first. Each item opens the records it counts.
 function attention() {
   const { payment, pettyCash, payables } = boot.dashboard;
@@ -297,8 +300,8 @@ function renderTopbar() {
       <input id="global-search" type="search" placeholder="Search anything&hellip;" autocomplete="off" aria-label="Search requests and bills" value="${esc(searchValue)}"><kbd>/</kbd>
       <div class="popover hidden" id="search-results"></div></div>
     <div class="top-actions">
-      ${boot.dashboard.pettyCash.seesFund ? `<button class="balance-pill" data-go="fund" title="Open the petty cash fund"><span>Petty cash on hand</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></button>`
-        : boot.dashboard.pettyCash.seesBalance ? `<div class="balance-pill" title="Petty cash fund balance"><span>Petty cash on hand</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></div>` : ''}
+      ${boot.dashboard.pettyCash.seesFund ? `<button class="balance-pill" data-go="fund" title="${esc(fundTitle(boot.dashboard.pettyCash))}"><span>Petty cash available</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></button>`
+        : boot.dashboard.pettyCash.seesBalance ? `<div class="balance-pill" title="${esc(fundTitle(boot.dashboard.pettyCash))}"><span>Petty cash available</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></div>` : ''}
       <div class="pop-wrap"><button class="icon-btn" id="bell" aria-label="${urgent} item${urgent === 1 ? '' : 's'} need attention" aria-haspopup="true">${icon('bell')}${urgent ? `<span class="dot-count">${urgent}</span>` : ''}</button>
         <div class="popover wide hidden" id="bell-menu"><div class="pop-head">Needs attention</div>
           ${alerts.length ? alerts.map((alert, index) => `<button class="pop-item ${alert.tone || ''}" data-alert="${index}">${icon(alert.icon)}<span>${esc(alert.title)}<small>${esc(alert.note)}</small></span><span class="pop-amount">${money(alert.amount)}</span></button>`).join('')
@@ -513,7 +516,7 @@ function headline({ payment, pettyCash, payables }) {
       <span class="summary-mark ${mark}" aria-hidden="true"><svg viewBox="0 0 24 24">${ICONS[iconName]}</svg></span>
       <div><span>${esc(label)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>${flag ? `<span class="flag">${esc(flag)}</span>` : ''}</button>`;
   const first = pettyCash.seesBalance
-    ? card({ go: pettyCash.seesFund ? 'fund' : 'petty_cash', mark: '', iconName: 'fund', label: 'Petty cash on hand', value: money(pettyCash.balance), note: pettyCash.fundOpened ? 'Current fund balance' : 'Fund not yet opened', hero: true })
+    ? card({ go: pettyCash.seesFund ? 'fund' : 'petty_cash', mark: '', iconName: 'fund', label: 'Petty cash available', value: money(pettyCash.balance), note: !pettyCash.fundOpened ? 'Fund not yet opened' : pettyCash.committed ? `${money(pettyCash.onHand)} on hand, less ${money(pettyCash.committed)} approved` : 'Cash on hand', hero: true })
     : payables
       ? card({ go: 'payables', status: 'open', mark: '', iconName: 'payables', label: 'Payables outstanding', value: money(payables.outstanding), note: `${plural(payables.openCount, 'bill')} open`, hero: true })
       : card({ go: 'payment', status: '', mark: '', iconName: 'payment', label: 'Payment requests filed', value: money(payment.totalAmount), note: plural(payment.total, 'request'), hero: true });

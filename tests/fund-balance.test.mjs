@@ -42,3 +42,18 @@ test('a requester sees the petty cash balance only when the administrator ticks 
   assert.equal(dashboard(store, actors.maker).pettyCash.seesBalance, false);
   store.close();
 });
+
+test('the balance shown is cash on hand less approved petty cash not yet disbursed', async () => {
+  const { draftPettyCash } = await import('./helpers.mjs');
+  const { submitRequest, decideRequest } = await import('../src/requests.mjs');
+  const store = newStore();
+  setOpeningBalance(store, actors.admin, { entryDate: '2026-09-01', amount: 25000, source: '', remarks: 'Opening fund' });
+  const request = draftPettyCash(store);
+  submitRequest(store, actors.maker, request.id);
+  let fund = dashboard(store, actors.admin).pettyCash;
+  assert.deepEqual([fund.balance, fund.onHand, fund.committed], [25000, 25000, 0], 'a request awaiting approval does not count');
+  decideRequest(store, actors.signatory, request.id, 'approve', {});
+  fund = dashboard(store, actors.admin).pettyCash;
+  assert.deepEqual([fund.balance, fund.onHand, fund.committed], [21500, 25000, 3500], 'an approval lowers it at once');
+  store.close();
+});

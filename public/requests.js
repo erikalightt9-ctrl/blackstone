@@ -47,7 +47,7 @@ export function createRequestsView(ctx) {
     try { data = await load(); } catch (error) { fail(error); host.innerHTML = '<div class="empty">Could not load requests.</div>'; return; }
     const card = boot().dashboard[kind === 'payment' ? 'payment' : 'pettyCash'];
     host.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(KIND[kind].eyebrow)}</div><h1>${esc(KIND[kind].title)}</h1>
-        <p class="muted">${data.total} shown &middot; ${money(data.amount)}${otherCurrencies(data.foreign)} total${kind === 'petty_cash' ? ` &middot; fund on hand ${money(boot().dashboard.pettyCash.balance)}` : ''}</p></div>
+        <p class="muted">${data.total} shown &middot; ${money(data.amount)}${otherCurrencies(data.foreign)} total</p></div>
       <div class="actions">${canCreate() ? `<button class="primary" id="new">New ${kind === 'payment' ? 'payment request' : 'petty cash request'}</button>` : ''}</div></div>
       ${statusTiles(card)}
       <section class="panel">
@@ -68,6 +68,7 @@ export function createRequestsView(ctx) {
       filters = { text: '', status: button.dataset.filter, from: '', to: '', categoryId: '' };
       render(host, kind);
     }));
+    host.querySelector('[data-go-fund]')?.addEventListener('click', () => ctx.setPage('fund'));
     host.querySelector('#apply').addEventListener('click', apply);
     host.querySelector('#clear').addEventListener('click', () => { filters = { text: '', status: '', from: '', to: '', categoryId: '' }; render(host, kind); });
     host.querySelectorAll('[data-id]').forEach(row => row.addEventListener('click', () => detail(row.dataset.id)));
@@ -77,23 +78,29 @@ export function createRequestsView(ctx) {
   // The selected stage is marked so the cards double as a status filter.
   function statusTiles(card) {
     const paid = kind === 'payment' ? 'paid' : 'disbursed';
+    const fund = boot().dashboard.pettyCash;
+    const balanceFirst = kind === 'petty_cash' && fund.seesBalance;
     const stages = [
-      ['draft', 'Drafts', card.count.draft, card.amount.draft],
+      ...(balanceFirst ? [] : [['draft', 'Drafts', card.count.draft, card.amount.draft]]),
       ['submitted', 'Pending approval', card.forApproval, card.forApprovalAmount],
       ['approved', kind === 'payment' ? 'Approved, for release' : 'Approved, for disbursement', card.count.approved, card.amount.approved],
       ...(kind === 'payment' ? [['partial', 'Partially released', card.count.partial, card.amount.partial]] : []),
       [paid, kind === 'payment' ? 'Fully released' : 'Disbursed', card.count[paid], card.amount[paid]],
+      ...(kind === 'payment' ? [] : [['cancelled', 'Cancelled', card.count.cancelled, card.amount.cancelled]]),
     ];
     // A second row, under the stages: where the checks stand, and what was cancelled.
-    const more = [
-      ...(kind === 'payment' ? [['check-issued', 'Check issued', card.checkIssued?.count ?? 0, card.checkIssued?.amount ?? 0],
-        ['check-released', 'Released', card.checkReleased?.count ?? 0, card.checkReleased?.amount ?? 0]] : []),
+    const more = kind === 'payment' ? [
+      ...([['check-issued', 'Check issued', card.checkIssued?.count ?? 0, card.checkIssued?.amount ?? 0],
+        ['check-released', 'Released', card.checkReleased?.count ?? 0, card.checkReleased?.amount ?? 0]]),
       ['cancelled', 'Cancelled', card.count.cancelled, card.amount.cancelled],
-    ];
+    ] : [];
     const tile = ([status, label, count, amount]) => `<button class="tile${filters.status === status ? ' selected' : ''}" data-filter="${status}" aria-pressed="${filters.status === status}">
         <strong>${esc(count)}</strong><span>${esc(label)}</span><em>${money(amount)}</em></button>`;
-    return `<section class="module"><div class="tiles">${stages.map(tile).join('')}</div></section>
-      <section class="module check-tiles"><div class="tiles">${more.map(tile).join('')}</div></section>`;
+    // The petty cash balance: cash on hand less approved requests not yet disbursed.
+    const balanceTile = balanceFirst ? `<button class="tile balance-tile"${fund.seesFund ? ' data-go-fund' : ' disabled'} title="Cash on hand ${money(fund.onHand)}${fund.committed ? `, less ${money(fund.committed)} approved and not yet disbursed` : ''}">
+        <strong>${money(fund.balance)}</strong><span>Petty cash balance</span><em>${fund.committed ? `${money(fund.onHand)} on hand, less ${money(fund.committed)} approved` : 'Cash on hand'}</em></button>` : '';
+    return `<section class="module"><div class="tiles">${balanceTile}${stages.map(tile).join('')}</div></section>
+      ${more.length ? `<section class="module check-tiles"><div class="tiles">${more.map(tile).join('')}</div></section>` : ''}`;
   }
   function apply() {
     for (const key of Object.keys(filters)) filters[key] = host.querySelector(`#f-${key}`)?.value || '';
@@ -109,9 +116,9 @@ export function createRequestsView(ctx) {
       <td>${esc(row.payee || row.requestedBy)}</td>
       <td>${esc((row.purpose || '').slice(0, 70))}${row.comments ? `<small class="has-comments">${row.comments} comment${row.comments === 1 ? '' : 's'} for your attention</small>` : ''}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
       ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}
-        ${(row.pendingChecks || []).map(check => `<div>${esc(check.checkNumber || check.method)}<small>${esc(check.label)}</small></div>`).join('')}</td>` : ''}
+        ${(row.pendingChecks || []).map(check => `<div>${esc(check.checkNumber || check.method)}</div>`).join('')}</td>` : ''}
       <td>${badge(row.status, row.statusLabel)}${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
-        ${(row.pendingChecks || []).length ? `<small class="pending-note">${row.pendingChecks.some(c => c.status === 'prepared' && c.method === 'Check') ? 'Check issued, awaiting signature' : 'Check signed, ready for release'}</small>` : ''}</td>
+        </td>
       <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
   </tbody></table>`;
 
