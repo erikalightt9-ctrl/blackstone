@@ -25,7 +25,7 @@ const EDITABLE = ['open', 'returned'];
 export function liquidationFigures(store, row) {
   const releasedCents = row.kind === 'petty_cash'
     ? store.get("SELECT COALESCE(SUM(out_cents), 0) AS n FROM ledger WHERE request_id = ? AND type = 'disbursement'", row.id).n
-    : store.get("SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_releases WHERE request_id = ? AND status = 'released'", row.id).n;
+    : store.get("SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_releases WHERE request_id = ? AND status IN ('signed', 'released')", row.id).n;
   const returnedCents = row.kind === 'petty_cash'
     ? store.get("SELECT COALESCE(SUM(in_cents), 0) AS n FROM ledger WHERE request_id = ? AND type = 'return'", row.id).n
     : store.get('SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_refunds WHERE request_id = ?', row.id).n;

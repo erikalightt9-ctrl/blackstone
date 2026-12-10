@@ -643,3 +643,14 @@ tr.muted td { color: var(--muted, #888); }
 
 /* A check written but not yet handed over, shown under the request's status. */
 .pending-note { color: var(--amber); font-weight: 600; }
+
+/* The printer icon at the right of an attached document. */
+.history li.doc-item { padding-right: 44px; }
+.print-icon { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: inline-flex; padding: 6px; border-radius: 8px; color: var(--brand); border: 1px solid var(--line); background: #fff; }
+.print-icon:hover { background: var(--brand-soft); }
+.print-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Print the request form, from the top of the request window. */
+.dialog-head .head-print { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; color: var(--brand); border: 1px solid var(--line); background: #fff; font-size: 12.5px; font-weight: 600; }
+.dialog-head .head-print:hover { background: var(--brand-soft); }
+.dialog-head .head-print svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

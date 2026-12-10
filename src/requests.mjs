@@ -87,10 +87,11 @@ export function shapeRequest(store, row, actor = null) {
       .filter(action => action !== 'verify-bank' || (isTransfer(row.payment_method) && !row.bank_verified_at));
     request.liquidation = shapeLiquidation(store, row, actor);
     if (row.kind === 'payment') {
-      const { releasedCents, refundedCents } = paymentFigures(store, row.id);
+      const { handedOverCents: releasedCents, refundedCents } = paymentFigures(store, row.id);
       // Money that came back is recorded by the people who release it, whatever the status.
       if (['admin', 'approver'].includes(actor.role) && releasedCents > refundedCents) request.actions.push('refund');
       request.canCancelChecks = actor.role === 'admin';
+      request.canSignChecks = ['admin', 'signatory'].includes(actor.role) && ['approved', 'partial'].includes(row.status);
     }
     // Once liquidated the figures are closed: no more returns or refunds.
     if (request.liquidation?.status === 'liquidated') request.actions = request.actions.filter(action => !['return', 'refund'].includes(action));
@@ -100,7 +101,7 @@ export function shapeRequest(store, row, actor = null) {
 }
 // A check is prepared, signed, then released (a transfer skips signing); a cancelled one
 // stays on file (see payments.mjs).
-export const CHECK_STATUS_LABELS = { prepared: 'Prepared, awaiting signature', signed: 'Signed, not yet released', released: 'Released', cancelled: 'CANCELLED' };
+export const CHECK_STATUS_LABELS = { prepared: 'Prepared, awaiting signature', signed: 'Signed, ready for release', released: 'Released', cancelled: 'CANCELLED' };
 export const shapeCheck = row => ({
   id: row.id, requestId: row.request_id, number: row.position, status: row.status, statusLabel: CHECK_STATUS_LABELS[row.status] || row.status,
   method: row.method, bank: row.bank, checkNumber: row.check_number, checkDate: row.check_date, amount: toPeso(row.amount_cents),
@@ -115,10 +116,13 @@ export const shapeCheck = row => ({
 // over) and committed (both), cancelled ones excluded.
 export function paymentFigures(store, requestId) {
   const sum = status => store.get('SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_releases WHERE request_id = ? AND status = ?', requestId, status).n;
-  const releasedCents = sum('released');
-  const preparedCents = sum('prepared') + sum('signed');
+  // A signed check counts as released for the request: the Approver's "Signed" makes it
+  // Fully Released. handedOverCents is what has actually reached the payee.
+  const handedOverCents = sum('released');
+  const releasedCents = handedOverCents + sum('signed');
+  const preparedCents = sum('prepared');
   const refundedCents = store.get('SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_refunds WHERE request_id = ?', requestId).n;
-  return { releasedCents, preparedCents, committedCents: releasedCents + preparedCents, cancelledCents: sum('cancelled'), refundedCents };
+  return { releasedCents, handedOverCents, preparedCents, committedCents: releasedCents + preparedCents, cancelledCents: sum('cancelled'), refundedCents };
 }
 
 export const shapePayment = row => ({

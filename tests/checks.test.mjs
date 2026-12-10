@@ -48,7 +48,7 @@ test('a post-dated check is prepared now and released later, and is spoken for m
   assert.deepEqual(prepared.paymentSummary, { approved: 850, released: 0, prepared: 850, remaining: 850, available: 0, cancelled: 0, refunded: 0 });
   assert.throws(() => releasePayment(store, actors.releaser, request.id, check({ amount: 1 })), /more than the 0\.00 remaining/, 'the prepared check already covers the total');
 
-  signCheck(store, actors.releaser, prepared.checks[0].id, { signedBy: 'Demry Cheng', dateSigned: '2026-12-29' });
+  signCheck(store, actors.signatory, prepared.checks[0].id, { signedBy: 'Demry Cheng', dateSigned: '2026-12-29' });
   const released = releaseCheck(store, actors.releaser, prepared.checks[0].id, { dateReleased: '2026-12-30', receivedBy: 'Supplier' });
   assert.equal(released.status, 'paid');
   assert.equal(released.checks[0].receivedBy, 'Supplier');

@@ -15,7 +15,12 @@ export function clauses(store, actor, query) {
   if (!seesAllRequests(actor)) { where.push('r.maker_id = ?'); params.push(actor.id); }
   if (query.kind) { where.push('r.kind = ?'); params.push(query.kind); }
   if (query.currency) { where.push('r.currency = ?'); params.push(query.currency); }
-  if (query.status) {
+  // Two filters by where a request's checks stand rather than by its own status.
+  if (query.status === 'check-issued') {
+    where.push("r.status IN ('approved', 'partial', 'paid') AND EXISTS (SELECT 1 FROM payment_releases pr WHERE pr.request_id = r.id AND pr.status = 'prepared')");
+  } else if (query.status === 'check-released') {
+    where.push("EXISTS (SELECT 1 FROM payment_releases pr WHERE pr.request_id = r.id AND pr.status = 'released')");
+  } else if (query.status) {
     const statuses = query.status.split(',').map(s => s.trim()).filter(s => STATUSES.includes(s));
     if (!statuses.length) { where.push('1 = 0'); } else { where.push(`r.status IN (${statuses.map(() => '?').join(',')})`); params.push(...statuses); }
   }
@@ -48,9 +53,9 @@ const summary = (store, row, withLines) => ({
   checkNumber: row.check_number || '', checkDate: row.check_date || '', dateReleased: row.date_released || '',
   paymentMethod: row.method || '',
   // Checks written but not yet handed over: still awaiting a signature, or signed.
-  pendingChecks: row.kind === 'payment' && ['approved', 'partial'].includes(row.status)
+  pendingChecks: row.kind === 'payment' && ['approved', 'partial', 'paid'].includes(row.status)
     ? store.all("SELECT check_number, method, status FROM payment_releases WHERE request_id = ? AND status IN ('prepared', 'signed') ORDER BY position", row.id)
-      .map(check => ({ checkNumber: check.check_number, method: check.method, status: check.status, label: check.status === 'signed' ? 'Signed, not yet released' : check.method === 'Check' ? 'Awaiting signature' : 'Prepared, not yet released' }))
+      .map(check => ({ checkNumber: check.check_number, method: check.method, status: check.status, label: check.status === 'signed' ? 'Signed, ready for release' : check.method === 'Check' ? 'Awaiting signature' : 'Prepared, not yet released' }))
     : [],
   liquidation: ['disbursed', 'partial', 'paid', 'cancelled'].includes(row.status) ? (LIQUIDATION_LABELS[liquidationStatus(store, row)] ?? '') : '',
   ...(withLines ? { lines: linesOf(store, row.id) } : {}),
@@ -105,10 +110,16 @@ export function dashboard(store, actor) {
     if (kind === 'payment') {
       // Checks written but not yet in the payee's hands, for the "needs attention" list.
       const checks = status => store.get(`SELECT COUNT(*) AS n, COALESCE(SUM(pr.amount_cents), 0) AS amount FROM payment_releases pr
-        JOIN requests r ON r.id = pr.request_id WHERE ${sql} AND r.status IN ('approved', 'partial') AND pr.status = ? AND pr.method = 'Check'`, ...params, status);
+        JOIN requests r ON r.id = pr.request_id WHERE ${sql} AND r.status IN ('approved', 'partial', 'paid') AND pr.status = ? AND pr.method = 'Check'`, ...params, status);
       const unsigned = checks('prepared'), signed = checks('signed');
       card.checksAwaitingSignature = { count: unsigned.n, amount: toPeso(unsigned.amount) };
       card.checksToRelease = { count: signed.n, amount: toPeso(signed.amount) };
+      // For the "Check issued" and "Released" cards: requests, and what their checks come to.
+      const byChecks = (status, statuses) => store.get(`SELECT COUNT(DISTINCT r.id) AS n, COALESCE(SUM(pr.amount_cents), 0) AS amount FROM payment_releases pr
+        JOIN requests r ON r.id = pr.request_id WHERE ${sql} AND pr.status = ?${statuses ? ` AND r.status IN (${statuses})` : ''}`, ...params, status);
+      const issued = byChecks('prepared', "'approved', 'partial', 'paid'"), handed = byChecks('released');
+      card.checkIssued = { count: issued.n, amount: toPeso(issued.amount) };
+      card.checkReleased = { count: handed.n, amount: toPeso(handed.amount) };
     }
     return card;
   };

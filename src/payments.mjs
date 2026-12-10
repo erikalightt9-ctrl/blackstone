@@ -7,12 +7,15 @@ import { toCentavos, toPeso } from './money.mjs';
 import { transition } from './workflow.mjs';
 import { requestRow, getRequest, shapeCheck, isTransfer, paymentFigures } from './requests.mjs';
 import { payableBalanceCents } from './payables.mjs';
+import { mailSettings, send } from './mailer.mjs';
 
 // A Payment Request is paid by one or more checks or transfers, each a record of its own under
 // the same request number: its bank, number, date and amount, when it was prepared and
 // released, and who received it. The approved request itself is never modified. Together the
 // checks may never come to more than the approved amount.
 export const RELEASER_ROLES = ['admin', 'approver'];
+// The Approver records that the check has been signed by an authorized signatory.
+export const SIGNER_ROLES = ['admin', 'signatory'];
 
 function paymentRequestRow(store, id) {
   const row = requestRow(store, id);
@@ -101,6 +104,7 @@ export function releasePayment(store, actor, requestId, input) {
         : `Payment ${position} prepared - ${describe(check)}${value.checkDate ? ` dated ${value.checkDate}` : ''} for ${value.amount.toFixed(2)}, ${value.method === 'Check' ? 'awaiting signature' : 'not yet released'}`) + replacing;
     if (replaced) store.log(actor, 'replace', 'check', replaced.id, { status: 'cancelled', detail: `Replaced by payment ${position} - ${describe(check)}` });
     logCheck(store, actor, releaseNow ? 'release' : stage === 'signed' ? 'sign' : 'prepare', check, status, detail);
+    if (value.method === 'Check' && stage === 'prepared') notifyRequester(store, row, check);
     return getRequest(store, actor, requestId);
   });
 }
@@ -115,7 +119,10 @@ export function releaseCheck(store, actor, checkId, input) {
     if (check.method === 'Check' && check.status === 'prepared') throw new AppError(`Payment ${check.position} has not been signed yet. Record the signature first ("Mark signed").`, 409);
     if (check.status !== ready) throw new AppError(`This check is already ${check.status}.`, 409);
     const row = paymentRequestRow(store, check.request_id);
-    transition('payment', 'release', row.status);
+    // A signed check already counts as released, so its request may be Fully Released by now;
+    // handing it over only records who received it.
+    if (check.status !== 'signed') transition('payment', 'release', row.status);
+    else if (!['approved', 'partial', 'paid'].includes(row.status)) throw new AppError(`A ${row.status} request's check cannot be handed over.`, 409);
     guardTransfer(row, check.method);
     const at = new Date().toISOString();
     store.run("UPDATE payment_releases SET status = 'released', date_released = ?, released_by = ?, received_by = ?, remarks = CASE WHEN ? = '' THEN remarks ELSE ? END WHERE id = ?",
@@ -134,9 +141,11 @@ function guardSigner(store, name) {
   if (!signatories.includes(name)) throw new AppError(`${name} is not an authorized signatory. Choose one of: ${signatories.join(', ')}.`);
 }
 
-// Records that a prepared check has been signed. It may then be released.
+// The Approver records that a prepared check has been signed. A signed check counts as
+// released for the request (Fully Released once the checks cover it), and the Releaser is told
+// it is ready to hand over: in the "needs attention" list, and by email when email is set up.
 export function signCheck(store, actor, checkId, input) {
-  permit(actor, RELEASER_ROLES);
+  permit(actor, SIGNER_ROLES);
   const value = signCheckSchema.parse(input);
   return store.transaction(() => {
     const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
@@ -149,10 +158,40 @@ export function signCheck(store, actor, checkId, input) {
     store.run("UPDATE payment_releases SET status = 'signed', signed_by = ?, date_signed = ?, signed_recorded_by = ?, signed_recorded_at = ?, remarks = CASE WHEN ? = '' THEN remarks ELSE ? END WHERE id = ?",
       value.signedBy, value.dateSigned, actor.fullName, at, value.remarks, value.remarks, checkId);
     const signed = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
-    logCheck(store, actor, 'sign', signed, row.status,
-      `Payment ${check.position} signed by ${value.signedBy} on ${value.dateSigned} - ${describe(check)} for ${amountText(check.amount_cents)}${value.remarks ? ` - ${value.remarks}` : ''}`);
+    const status = settle(store, row, at);
+    logCheck(store, actor, 'sign', signed, status,
+      `Payment ${check.position} signed by ${value.signedBy} on ${value.dateSigned} - ${describe(check)} for ${amountText(check.amount_cents)}, ready for release${value.remarks ? ` - ${value.remarks}` : ''}`);
+    notifyReleasers(store, row, check, value);
     return getRequest(store, actor, check.request_id);
   });
+}
+
+// Tells the person who filed the request that the check has been issued and is waiting for
+// its signature. On screen it is the "needs attention" list; by email when email is set up.
+function notifyRequester(store, row, check) {
+  if (!mailSettings().configured) return;
+  const maker = store.get("SELECT email, full_name FROM users WHERE id = ? AND disabled = 0 AND email <> ''", row.maker_id);
+  if (!maker) return;
+  const { companyName } = store.config();
+  send({
+    to: maker.email,
+    subject: `${companyName} - payment issued, check ready for signature: ${row.number}`,
+    text: `Hello ${maker.full_name},\n\nThe payment for ${row.number} (${row.purpose || row.payee || row.requested_by}) has been issued: check ${describe(check)} for ${amountText(check.amount_cents)}.\n\nThe check is ready for signature. Once it is signed, the Approver marks it Signed in Financial Monitoring.`,
+  }).catch(error => console.error(`Could not send the check-issued notice for ${row.number}: ${error.message}`));
+}
+
+// Emails every active Releaser that a check is signed and ready to hand over. Best effort and
+// after the fact: a mail failure never undoes the signature (the bell still shows it).
+function notifyReleasers(store, row, check, value) {
+  if (!mailSettings().configured) return;
+  const to = store.all("SELECT email FROM users WHERE role IN ('approver', 'admin') AND disabled = 0 AND email <> ''").map(user => user.email);
+  if (!to.length) return;
+  const { companyName } = store.config();
+  send({
+    to: to.join(', '),
+    subject: `${companyName} - check signed, ready for release: ${row.number}`,
+    text: `Check ${describe(check)} for ${amountText(check.amount_cents)} on ${row.number} (${row.payee || row.requested_by}) was signed by ${value.signedBy} on ${value.dateSigned}.\n\nIt is ready to be released to the payee. Open ${row.number} in Financial Monitoring and click Release to record who received it.`,
+  }).catch(error => console.error(`Could not send the signed-check notice for ${row.number}: ${error.message}`));
 }
 
 // A replacement must name a cancelled check of the same request that nothing has replaced yet.
@@ -193,7 +232,7 @@ export function recordRefund(store, actor, requestId, input) {
     const row = paymentRequestRow(store, requestId);
     assertNotLiquidated(store, requestId);
     const amountCents = toCentavos(value.amount);
-    const { releasedCents, refundedCents } = paymentFigures(store, requestId);
+    const { handedOverCents: releasedCents, refundedCents } = paymentFigures(store, requestId);
     // What went out: released checks, and cancelled ones that had been released (a check
     // cancelled after it was encashed still paid out).
     const paidOut = releasedCents + store.get("SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_releases WHERE request_id = ? AND status = 'cancelled' AND previous_status = 'released'", requestId).n;

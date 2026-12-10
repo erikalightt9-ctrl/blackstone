@@ -81,8 +81,11 @@ export function createRequestsView(ctx) {
       ['draft', 'Drafts', card.count.draft, card.amount.draft],
       ['submitted', 'Pending approval', card.forApproval, card.forApprovalAmount],
       ['approved', kind === 'payment' ? 'Approved, for release' : 'Approved, for disbursement', card.count.approved, card.amount.approved],
-      ...(kind === 'payment' ? [['partial', 'Partially released', card.count.partial, card.amount.partial]] : []),
+      ...(kind === 'payment' ? [['check-issued', 'Check issued', card.checkIssued?.count ?? 0, card.checkIssued?.amount ?? 0],
+        ['partial', 'Partially released', card.count.partial, card.amount.partial]] : []),
       [paid, kind === 'payment' ? 'Fully released' : 'Disbursed', card.count[paid], card.amount[paid]],
+      ...(kind === 'payment' ? [['check-released', 'Released', card.checkReleased?.count ?? 0, card.checkReleased?.amount ?? 0]] : []),
+      ['cancelled', 'Cancelled', card.count.cancelled, card.amount.cancelled],
     ];
     return `<section class="module"><div class="tiles">${stages.map(([status, label, count, amount]) =>
       `<button class="tile${filters.status === status ? ' selected' : ''}" data-filter="${status}" aria-pressed="${filters.status === status}">
@@ -96,7 +99,7 @@ export function createRequestsView(ctx) {
   const table = rows => `<table><thead><tr><th>Reference</th><th>Date</th><th>Requested by</th><th>Payee</th><th>Purpose</th>
       ${kind === 'payment' ? '<th>Check</th>' : ''}<th>Status</th><th class="right">Amount</th></tr></thead><tbody>
     ${rows.map(row => `<tr class="clickable" data-id="${row.id}">
-      <td><span class="ref">${esc(row.number)}</span><small>Maker: ${esc(row.maker)}</small></td>
+      <td><span class="ref">${esc(row.number)}</span></td>
       <td>${esc(row.dateRequested)}</td>
       <td>${esc(row.requestedBy)}</td>
       <td>${esc(row.payee || row.requestedBy)}</td>
@@ -104,7 +107,7 @@ export function createRequestsView(ctx) {
       ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}
         ${(row.pendingChecks || []).map(check => `<div>${esc(check.checkNumber || check.method)}<small>${esc(check.label)}</small></div>`).join('')}</td>` : ''}
       <td>${badge(row.status, row.statusLabel)}${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
-        ${(row.pendingChecks || []).length ? `<small class="pending-note">${row.pendingChecks.some(c => c.status === 'prepared' && c.method === 'Check') ? 'Check issued, awaiting signature' : 'Check signed, not yet released'}</small>` : ''}</td>
+        ${(row.pendingChecks || []).length ? `<small class="pending-note">${row.pendingChecks.some(c => c.status === 'prepared' && c.method === 'Check') ? 'Check issued, awaiting signature' : 'Check signed, ready for release'}</small>` : ''}</td>
       <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
   </tbody></table>`;
 
@@ -249,7 +252,6 @@ export function createRequestsView(ctx) {
   async function detail(id) {
     let request;
     try { request = await api(`/requests/${id}`); } catch (error) { fail(error); return; }
-    const accounting = boot().canPrintAccountingCopy;
     const actions = request.actions || [];
     const editable = request.canEdit === true;
     const payment = request.kind === 'payment';
@@ -298,7 +300,7 @@ export function createRequestsView(ctx) {
       ${liquidation.section(request)}
 
       <h3 class="section-gap">Supporting documents</h3>
-      ${request.documents.length ? `<ul class="history">${request.documents.map(document => `<li><a href="/api/documents/${document.id}/content">${esc(document.name)}</a> &middot; <a href="/api/documents/${document.id}/content?view=1" target="_blank" rel="noopener">Open to print</a>
+      ${request.documents.length ? `<ul class="history">${request.documents.map(document => `<li class="doc-item"><a href="/api/documents/${document.id}/content">${esc(document.name)}</a><a class="print-icon" href="/api/documents/${document.id}/content?view=1" target="_blank" rel="noopener" title="Print" aria-label="Print"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg></a>
         <time>${esc(document.uploadedBy)} &middot; ${esc(stamp(document.uploadedAt))} &middot; ${Math.ceil(document.size / 1024)} KB</time></li>`).join('')}</ul>`
         : '<p class="muted small-text">No documents attached.</p>'}
       ${canAttach() ? '<input type="file" id="file" accept=".pdf,image/*" class="file-input">' : ''}
@@ -313,14 +315,15 @@ export function createRequestsView(ctx) {
       <h3 class="section-gap">Transaction history</h3>
       <ul class="history">${request.history.map(entry => `<li><strong>${esc(entry.detail || entry.action)}</strong>
         <time>${esc(stamp(entry.at))} &middot; ${esc(entry.actor)} &middot; ${esc(entry.status ? (boot().statuses.find(s => s.id === entry.status)?.label || entry.status) : '')}</time></li>`).join('')}</ul>`,
-    `<button data-pdf="">Standard copy (PDF)</button>
-      ${accounting ? '<button data-pdf="?copy=accounting">Accounting copy (PDF)</button>' : ''}
-      ${editable ? '<button id="edit">Edit draft</button>' : ''}
+    `${editable ? '<button id="edit">Edit draft</button>' : ''}
       ${actions.map(action => `<button class="${MONEY_OUT.has(action) ? 'important' : PRIMARY.has(action) ? 'primary' : action === 'cancel' || action === 'reject' ? 'danger' : ''}" data-action="${action}">${esc(action === 'approve' && isApprover() ? 'Approve' : ACTION_LABELS[action] || action)}</button>`).join('')}
       <button id="close">Close</button>`);
 
     document.querySelector('#close').addEventListener('click', closeDialog);
-    document.querySelectorAll('[data-pdf]').forEach(button => button.addEventListener('click', () => window.open(`/api/requests/${request.id}/pdf${button.dataset.pdf}`, '_blank', 'noopener')));
+    // Print the request form: the accounting copy for those allowed it, the standard one otherwise.
+    const head = document.querySelector('.dialog-head');
+    head.querySelector('h2').insertAdjacentHTML('afterend', `<button type="button" class="head-print" id="print-request" title="Print request form" aria-label="Print request form"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg><span>Print</span></button>`);
+    head.querySelector('#print-request').addEventListener('click', () => window.open(`/api/requests/${request.id}/pdf${boot().canPrintAccountingCopy ? '?copy=accounting' : ''}`, '_blank', 'noopener'));
     document.querySelector('#edit')?.addEventListener('click', () => form(request));
     document.querySelector('#file')?.addEventListener('change', event => upload(request.id, event.target.files[0]));
     document.querySelector('#add-comment')?.addEventListener('click', () => comment(request.id));
@@ -354,7 +357,7 @@ export function createRequestsView(ctx) {
           <td>${check.signed ? `${esc(check.signed.date)}<small>${esc(check.signed.by)}</small>` : check.method === 'Check' && check.status !== 'cancelled' ? '<small>Awaiting signature</small>' : '&mdash;'}</td>
           <td>${check.dateReleased ? `${esc(check.dateReleased)}<small>${esc(check.releasedBy)} to ${esc(check.receivedBy)}</small>` : '—'}</td>
           <td>${badge(check.status, check.statusLabel)}
-            ${check.status === 'prepared' && check.method === 'Check' && canRelease ? ` <button class="small primary" data-sign-check="${check.id}">Mark signed</button>` : ''}
+            ${check.status === 'prepared' && check.method === 'Check' && request.canSignChecks ? ` <button class="small primary" data-sign-check="${check.id}">Signed</button>` : ''}
             ${((check.status === 'prepared' && check.method !== 'Check') || check.status === 'signed') && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
             ${check.status !== 'cancelled' && request.canCancelChecks ? ` <button class="small danger" data-cancel-check="${check.id}">Cancel</button>` : ''}
             ${check.status === 'cancelled' && canRelease && !request.checks.some(c => c.replacesId === check.id) ? ` <button class="small" data-replace-check="${check.id}">Replace</button>` : ''}
@@ -425,21 +428,20 @@ export function createRequestsView(ctx) {
   // Records that the check has come back signed by one of the authorized signatories.
   function signLater(request, checkId) {
     const check = request.checks.find(c => c.id === checkId);
-    openDialog(`Mark payment ${check.number} as signed`, `<div class="notice">Check ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}. Record who signed it. It can be released to the payee after this.</div>
+    openDialog(`Payment ${check.number} signed`, `<div class="notice">Check ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}. Record who signed it. The request is then released, and the Releaser is notified that the check is ready to hand over.</div>
       <div class="form-grid"><label class="field">Signed by<select id="signedBy">${boot().signatories.map(name => `<option${name === request.finalApprover ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
       <label class="field">Date signed<input id="dateSigned" type="date" value="${today()}"></label>
       <label class="field full">Remarks<textarea id="remarks"></textarea></label></div>`,
-    '<button id="back">Back</button><button class="primary" id="confirm">Mark signed</button>');
+    '<button id="back">Back</button><button class="primary" id="confirm">Signed</button>');
     document.querySelector('#back').addEventListener('click', () => detail(request.id));
     document.querySelector('#confirm').addEventListener('click', async () => {
       const body = { signedBy: document.querySelector('#signedBy').value, dateSigned: document.querySelector('#dateSigned').value, remarks: document.querySelector('#remarks').value.trim() };
       try {
         const updated = await api(`/checks/${checkId}/sign`, body);
-        toast(`Payment ${check.number} signed by ${body.signedBy}. It can now be released.`);
+        toast(`Payment ${check.number} signed by ${body.signedBy}. ${updated.number}: ${updated.statusLabel}. The Releaser has been notified.`);
         await refresh({ silent: true });
         await render(host, kind);
         detail(request.id);
-        void updated;
       } catch (error) { fail(error); }
     });
   }

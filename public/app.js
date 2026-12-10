@@ -259,8 +259,17 @@ function attention() {
   if (payment.forApproval) items.push({ icon: 'pen', title: `${payment.forApproval} payment request${payment.forApproval === 1 ? '' : 's'} for approval`, note: 'Submitted, awaiting signature', amount: payment.forApprovalAmount, go: ['payment', { status: 'submitted' }] });
   if (pettyCash.forApproval) items.push({ icon: 'pen', title: `${pettyCash.forApproval} petty cash request${pettyCash.forApproval === 1 ? '' : 's'} for approval`, note: 'Submitted, awaiting signature', amount: pettyCash.forApprovalAmount, go: ['petty_cash', { status: 'submitted' }] });
   const unsigned = payment.checksAwaitingSignature, signed = payment.checksToRelease;
-  if (unsigned?.count) items.push({ icon: 'pen', title: `${unsigned.count} check${unsigned.count === 1 ? '' : 's'} awaiting signature`, note: 'Prepared, not yet signed', amount: unsigned.amount, go: ['payment', { status: 'approved' }] });
-  if (signed?.count) items.push({ icon: 'send', title: `${signed.count} signed check${signed.count === 1 ? '' : 's'} to hand over`, note: 'Signed, not yet released', amount: signed.amount, go: ['payment', { status: 'approved' }] });
+  const role = auth?.user?.role;
+  if (unsigned?.count) {
+    const filer = ['maker', 'requester'].includes(role);
+    items.push({
+      icon: 'pen', amount: unsigned.amount, go: ['payment', { status: 'approved' }],
+      title: filer ? `${unsigned.count} payment${unsigned.count === 1 ? '' : 's'} issued - check ready for signature`
+        : role === 'signatory' ? `${unsigned.count} check${unsigned.count === 1 ? '' : 's'} to sign` : `${unsigned.count} check${unsigned.count === 1 ? '' : 's'} awaiting signature`,
+      note: filer ? 'Your request\'s check has been issued' : role === 'signatory' ? 'Click Signed once Sir VCC or Sir Demry has signed' : 'Issued, not yet signed',
+    });
+  }
+  if (signed?.count) items.push({ icon: 'send', title: `${signed.count} check${signed.count === 1 ? '' : 's'} signed, ready for release`, note: 'Signed by the Approver - hand over and click Release', amount: signed.amount, go: ['payment', { status: 'paid' }] });
   if (payment.count.approved) items.push({ icon: 'send', title: `${payment.count.approved} payment${payment.count.approved === 1 ? '' : 's'} ready to release`, note: 'Approved, not yet released', amount: payment.amount.approved, go: ['payment', { status: 'approved' }] });
   if (pettyCash.count.approved) items.push({ icon: 'send', title: `${pettyCash.count.approved} cash request${pettyCash.count.approved === 1 ? '' : 's'} ready to disburse`, note: 'Approved, not yet disbursed', amount: pettyCash.amount.approved, go: ['petty_cash', { status: 'approved' }] });
   const requested = pettyCash.replenishments?.requested?.count || 0;
