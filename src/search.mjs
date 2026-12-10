@@ -47,6 +47,11 @@ const summary = (store, row, withLines) => ({
   comments: row.comments ?? 0,
   checkNumber: row.check_number || '', checkDate: row.check_date || '', dateReleased: row.date_released || '',
   paymentMethod: row.method || '',
+  // Checks written but not yet handed over: still awaiting a signature, or signed.
+  pendingChecks: row.kind === 'payment' && ['approved', 'partial'].includes(row.status)
+    ? store.all("SELECT check_number, method, status FROM payment_releases WHERE request_id = ? AND status IN ('prepared', 'signed') ORDER BY position", row.id)
+      .map(check => ({ checkNumber: check.check_number, method: check.method, status: check.status, label: check.status === 'signed' ? 'Signed, not yet released' : check.method === 'Check' ? 'Awaiting signature' : 'Prepared, not yet released' }))
+    : [],
   liquidation: ['disbursed', 'partial', 'paid', 'cancelled'].includes(row.status) ? (LIQUIDATION_LABELS[liquidationStatus(store, row)] ?? '') : '',
   ...(withLines ? { lines: linesOf(store, row.id) } : {}),
 });
@@ -97,6 +102,14 @@ export function dashboard(store, actor) {
     card.foreign = foreignTotals(Object.entries(foreign).sort().map(([currency, amount]) => ({ currency, amount })), BASE_CURRENCY);
     card.forApproval = card.count.submitted;
     card.forApprovalAmount = card.amount.submitted;
+    if (kind === 'payment') {
+      // Checks written but not yet in the payee's hands, for the "needs attention" list.
+      const checks = status => store.get(`SELECT COUNT(*) AS n, COALESCE(SUM(pr.amount_cents), 0) AS amount FROM payment_releases pr
+        JOIN requests r ON r.id = pr.request_id WHERE ${sql} AND r.status IN ('approved', 'partial') AND pr.status = ? AND pr.method = 'Check'`, ...params, status);
+      const unsigned = checks('prepared'), signed = checks('signed');
+      card.checksAwaitingSignature = { count: unsigned.n, amount: toPeso(unsigned.amount) };
+      card.checksToRelease = { count: signed.n, amount: toPeso(signed.amount) };
+    }
     return card;
   };
   // The fund balance, and every figure that would reveal it, is left out entirely for a

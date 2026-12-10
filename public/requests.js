@@ -93,15 +93,18 @@ export function createRequestsView(ctx) {
     render(host, kind);
   }
 
-  const table = rows => `<table><thead><tr><th>Reference</th><th>Date</th><th>Requested by / Payee</th><th>Purpose</th>
+  const table = rows => `<table><thead><tr><th>Reference</th><th>Date</th><th>Requested by</th><th>Payee</th><th>Purpose</th>
       ${kind === 'payment' ? '<th>Check</th>' : ''}<th>Status</th><th class="right">Amount</th></tr></thead><tbody>
     ${rows.map(row => `<tr class="clickable" data-id="${row.id}">
       <td><span class="ref">${esc(row.number)}</span><small>Maker: ${esc(row.maker)}</small></td>
       <td>${esc(row.dateRequested)}</td>
-      <td>${esc(row.requestedBy)}${row.payee && row.payee !== row.requestedBy ? `<small>Payee: ${esc(row.payee)}</small>` : ''}</td>
+      <td>${esc(row.requestedBy)}</td>
+      <td>${esc(row.payee || row.requestedBy)}</td>
       <td>${esc((row.purpose || '').slice(0, 70))}${row.comments ? `<small class="has-comments">${row.comments} comment${row.comments === 1 ? '' : 's'} for your attention</small>` : ''}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
-      ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}</td>` : ''}
-      <td>${badge(row.status, row.statusLabel)}${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}</td>
+      ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}
+        ${(row.pendingChecks || []).map(check => `<div>${esc(check.checkNumber || check.method)}<small>${esc(check.label)}</small></div>`).join('')}</td>` : ''}
+      <td>${badge(row.status, row.statusLabel)}${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
+        ${(row.pendingChecks || []).length ? `<small class="pending-note">${row.pendingChecks.some(c => c.status === 'prepared' && c.method === 'Check') ? 'Check issued, awaiting signature' : 'Check signed, not yet released'}</small>` : ''}</td>
       <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
   </tbody></table>`;
 

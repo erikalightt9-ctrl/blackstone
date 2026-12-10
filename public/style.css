@@ -640,3 +640,6 @@ button.summary-item.hero:hover { filter: brightness(1.1); border-color: var(--in
 /* A row of small buttons under a section, such as the liquidation steps. */
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 tr.muted td { color: var(--muted, #888); }
+
+/* A check written but not yet handed over, shown under the request's status. */
+.pending-note { color: var(--amber); font-weight: 600; }

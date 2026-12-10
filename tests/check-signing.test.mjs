@@ -68,3 +68,24 @@ test('a check recorded already signed or released must name its signatory; trans
   assert.equal(releaseCheck(store, actors.releaser, cash.checks[1].id, handover).checks[1].status, 'released', 'cash is released without a signature');
   store.close();
 });
+
+test('the request list and dashboard show checks issued but not yet signed or handed over', async () => {
+  const { listRequests, dashboard } = await import('../src/search.mjs');
+  const store = newStore();
+  const request = approved(store);
+  const id = releasePayment(store, actors.releaser, request.id, prepared()).checks[0].id;
+  let row = listRequests(store, actors.releaser, {}).rows.find(r => r.id === request.id);
+  assert.deepEqual(row.pendingChecks, [{ checkNumber: '329755', method: 'Check', status: 'prepared', label: 'Awaiting signature' }]);
+  let card = dashboard(store, actors.releaser).payment;
+  assert.deepEqual([card.checksAwaitingSignature, card.checksToRelease], [{ count: 1, amount: 850 }, { count: 0, amount: 0 }]);
+
+  signCheck(store, actors.releaser, id, { signedBy: 'Vicente Cheng', dateSigned: '2026-12-10' });
+  row = listRequests(store, actors.releaser, {}).rows.find(r => r.id === request.id);
+  assert.equal(row.pendingChecks[0].label, 'Signed, not yet released');
+  card = dashboard(store, actors.releaser).payment;
+  assert.deepEqual([card.checksAwaitingSignature.count, card.checksToRelease.count], [0, 1]);
+
+  releaseCheck(store, actors.releaser, id, handover);
+  assert.deepEqual(listRequests(store, actors.releaser, {}).rows.find(r => r.id === request.id).pendingChecks, []);
+  store.close();
+});

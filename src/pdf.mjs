@@ -237,14 +237,13 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
     room(60);
     page.text(MARGIN, y, 'CHECKS / PAYMENTS', { size: 8, bold: true, color: { r: 0.42, g: 0.42, b: 0.42 } });
     y -= 14;
-    const columns = [['#', 0], ['Method / Bank', 18], ['Check No.', 128], ['Check Date', 198], ['Released', 262], ['Received By', 326], ['Status', 416]];
+    const columns = [['#', 0], ['Method / Bank', 18], ['Check No.', 170], ['Check Date', 280]];
     for (const [label, x] of columns) page.text(MARGIN + x, y, label, { size: 7.5, color: grey });
     page.text(right, y, 'Amount', { size: 7.5, color: grey, align: 'right' });
     y -= 12;
     for (const check of request.checks) {
       room(16);
-      const cells = [String(check.number), [check.method, check.bank].filter(Boolean).join(' - '), check.checkNumber || '-', check.checkDate || '-',
-        check.dateReleased || '-', check.receivedBy || '-', check.statusLabel];
+      const cells = [String(check.number), [check.method, check.bank].filter(Boolean).join(' - '), check.checkNumber || '-', check.checkDate || '-'];
       cells.forEach((value, index) => {
         const [, x] = columns[index];
         const width = (columns[index + 1]?.[1] ?? 480) - x - 6;
@@ -252,12 +251,6 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
       });
       page.text(right, y, peso(check.amount), { size: 8.5, bold: true, align: 'right' });
       y -= 13;
-    }
-    const summary = request.paymentSummary;
-    if (summary) {
-      y -= 2;
-      page.text(MARGIN, y, `Approved ${peso(summary.approved)}   |   Released ${peso(summary.released)}   |   Remaining ${peso(summary.remaining)}`, { size: 8.5, bold: true });
-      y -= 14;
     }
     y -= 6;
   }
