@@ -111,7 +111,8 @@ export function createRequestsView(ctx) {
   // A status badge in the list opens a menu of what may be done with that transaction now,
   // the same choices as the buttons in its window, plus opening the window itself. An
   // approved payment's release is offered as Fully released or Partially released.
-  const RELEASE_CHOICES = [['release:full', 'Fully released', 'Pay the whole remaining amount'], ['release:partial', 'Partially released', 'Pay part of it now']];
+  // An approved payment's release, as the Releaser thinks of it.
+  const RELEASE_CHOICES = [['release:issued', 'Check issued', 'Prepared, awaiting signature'], ['release:disbursed', 'Disbursed', 'Signed and handed over to the payee']];
   async function quickMenu(button) {
     document.querySelector('.quick-menu')?.remove();
     const id = button.dataset.quick;
@@ -119,15 +120,18 @@ export function createRequestsView(ctx) {
     try { request = await api(`/requests/${id}`); } catch (error) { fail(error); return; }
     const choices = (request.actions || []).flatMap(action => action === 'release' && kind === 'payment'
       ? RELEASE_CHOICES
-      : [[action, action === 'approve' && isApprover() ? 'Approve' : action === 'disburse' ? 'Disbursed' : ACTION_LABELS[action] || action, '']]);
+      : [[action, action === 'approve' && isApprover() ? 'Approve' : action === 'disburse' ? 'Disbursed' : action === 'cancel' ? 'Cancelled' : ACTION_LABELS[action] || action, '']]);
+    // Cancelling an approved request is the Administrator's; others see why it is unavailable.
+    if (['approved', 'partial'].includes(request.status) && !(request.actions || []).includes('cancel')) choices.push(['cancel:locked', 'Cancelled', 'Administrator only, once approved']);
     // Cancel and reject go last, away from the everyday choices.
-    choices.sort((x, y) => ['cancel', 'reject'].includes(x[0]) - ['cancel', 'reject'].includes(y[0]));
+    const last = c => ['cancel', 'reject', 'cancel:locked'].includes(c[0]);
+    choices.sort((x, y) => last(x) - last(y));
     choices.push(['open', 'Open details', `${request.number} · ${request.statusLabel}`]);
     const menu = document.createElement('div');
     menu.className = 'quick-menu';
     menu.setAttribute('role', 'menu');
     menu.innerHTML = `<div class="quick-menu-head">${esc(request.number)} &middot; ${esc(request.statusLabel)}</div>`
-      + choices.map(([choice, label, note]) => `<button type="button" role="menuitem" data-choice="${choice}"${choice === 'cancel' || choice === 'reject' ? ' class="danger"' : ''}><strong>${esc(label)}</strong>${note && choice !== 'open' ? `<small>${esc(note)}</small>` : ''}</button>`).join('');
+      + choices.map(([choice, label, note]) => `<button type="button" role="menuitem" data-choice="${choice}"${choice === 'cancel:locked' ? ' disabled' : choice === 'cancel' || choice === 'reject' ? ' class="danger"' : ''}><strong>${esc(label)}</strong>${note && choice !== 'open' ? `<small>${esc(note)}</small>` : ''}</button>`).join('');
     document.body.append(menu);
     const box = button.getBoundingClientRect();
     menu.style.top = `${window.scrollY + box.bottom + 6}px`;
@@ -561,11 +565,11 @@ export function createRequestsView(ctx) {
       fields: [],
     }),
     release: (request, replaced, mode) => ({
-      title: replaced ? `Replace payment ${replaced.number}` : mode === 'full' ? 'Fully released' : mode === 'partial' ? 'Partially released' : 'Add check / payment',
+      title: replaced ? `Replace payment ${replaced.number}` : mode === 'issued' ? 'Check issued' : mode === 'disbursed' ? 'Disbursed' : 'Add check / payment',
       note: `${replaced ? `Replacement for cancelled payment ${replaced.number} (${replaced.method} ${replaced.checkNumber || ''}, ${money(replaced.amount)}). ` : ''}One check or transfer under ${request.number}. A request may be paid by several, post-dated ones included. ${money(request.paymentSummary?.available ?? request.total)} can still be paid against the approved ${money(request.total)}. A check is normally recorded as "Prepared only", then marked signed once an authorized signatory (${boot().signatories.join(" or ")}) has signed it, then released when it is handed over.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
-      fields: [['stage', 'Stage', 'select', STAGES.map(s => s.label), STAGES[0].label],
+      fields: [['stage', 'Stage', 'select', STAGES.map(s => s.label), mode === 'disbursed' ? STAGES[2].label : STAGES[0].label],
         ['method', 'Payment method', 'select', boot().paymentMethods, request.paymentMethod], ['bank', 'Bank', 'text', null, request.payeeBank], ['checkNumber', 'Check number', 'text'],
-        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, mode === 'partial' ? '' : replaced?.amount ?? request.paymentSummary?.available ?? request.total],
+        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, replaced?.amount ?? request.paymentSummary?.available ?? request.total],
         ['payee', 'Payee', 'text', null, request.payee || request.requestedBy],
         ['datePrepared', 'Date prepared', 'date', null, today()],
         ['signedBy', 'Signed by (checks)', 'select', boot().signatories, request.finalApprover], ['dateSigned', 'Date signed', 'date', null, today()],
@@ -611,9 +615,6 @@ export function createRequestsView(ctx) {
         if (body.method !== 'Check' || body.stage === 'prepared') { body.signedBy = ''; body.dateSigned = ''; }
         if (body.method !== 'Check' && body.stage === 'signed') { toast('Only checks are signed. Choose "Prepared only" or "Released now" for this payment method.', true); return; }
         if (replacesId) body.replacesId = replacesId;
-        const remaining = request.paymentSummary?.available ?? request.total;
-        if (mode === 'full' && body.amount < remaining) { toast(`Fully released pays the whole remaining ${money(remaining)}. Use Partially released for less.`, true); return; }
-        if (mode === 'partial' && !(body.amount > 0 && body.amount < remaining)) { toast(`Enter less than the remaining ${money(remaining)}. Use Fully released for the whole amount.`, true); document.querySelector('#amount')?.focus(); return; }
       }
       send(request, action, body);
     });

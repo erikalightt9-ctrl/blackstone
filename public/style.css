@@ -688,3 +688,5 @@ button.ref-link { padding: 0; border: 0; background: none; font: inherit; cursor
 button.ref-link:hover, button.ref-link:focus-visible { text-decoration: underline; }
 .quick-menu-head { padding: 6px 12px 8px; font-size: 11px; font-weight: 700; letter-spacing: .3px; color: var(--muted); text-transform: uppercase; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .quick-menu button.danger strong { color: var(--red); }
+.quick-menu button[disabled] { cursor: not-allowed; opacity: .55; }
+.quick-menu button[disabled]:hover { background: none; }
