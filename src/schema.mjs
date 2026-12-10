@@ -70,10 +70,24 @@ export const releaseSchema = z.object({
   receivedBy: optionalText(160),
   remarks: optionalText(2000),
   releaseNow: z.boolean().default(true),
+  // How far along the check is when it is recorded. Without it, releaseNow decides.
+  stage: z.enum(['prepared', 'signed', 'released']).optional(),
+  signedBy: optionalText(160),
+  dateSigned: optionalDate,
   replacesId: z.string().uuid().optional(),
 }).strict()
   .refine(v => v.method !== 'Check' || (v.checkNumber && v.checkDate), 'A check payment needs a check number and check date.')
-  .refine(v => !v.releaseNow || (v.dateReleased && v.receivedBy), 'Enter the date released and who received it, or keep the check as prepared.');
+  .refine(v => stageOf(v) !== 'released' || (v.dateReleased && v.receivedBy), 'Enter the date released and who received it, or keep the check as prepared.')
+  .refine(v => v.method !== 'Check' || stageOf(v) === 'prepared' || (v.signedBy && v.dateSigned), 'A check must be signed before it is released. Enter who signed it and when, or keep it as prepared.')
+  .refine(v => v.method === 'Check' || stageOf(v) !== 'signed', 'Only checks are signed. Record a transfer or cash payment as prepared or released.');
+export const stageOf = v => v.stage ?? (v.releaseNow ? 'released' : 'prepared');
+
+// Recording that a prepared check has been signed by an authorized signatory.
+export const signCheckSchema = z.object({
+  signedBy: text(160),
+  dateSigned: isoDate,
+  remarks: optionalText(2000),
+}).strict();
 
 // A file carried inside a JSON body (base64), for proofs and receipts.
 const attachment = missing => z.object({

@@ -33,7 +33,7 @@ const KEPT = ['users', 'config', 'categories', 'banks', 'bank_accounts', 'curren
 const GUARDS = [
   'audit_no_delete', 'audit_no_update', 'bank_no_delete', 'ledger_no_delete', 'ledger_no_update',
   'lines_delete_locked', 'lines_insert_locked', 'lines_update_locked',
-  'liquidation_no_delete', 'liquidation_expense_no_delete', 'liquidation_expense_locked', 'payment_refund_no_delete', 'payment_refund_no_update', 'payment_release_no_delete', 'payment_release_locked', 'payments_before_checks_no_delete', 'payment_no_delete', 'replenishment_no_delete', 'request_no_delete',
+  'liquidation_no_delete', 'liquidation_expense_no_delete', 'liquidation_expense_locked', 'payment_refund_no_delete', 'payment_refund_no_update', 'payment_release_no_delete', 'payment_release_signature_locked', 'payment_release_locked', 'payments_before_checks_no_delete', 'payment_no_delete', 'replenishment_no_delete', 'request_no_delete',
 ];
 
 const exists = async file => { try { await stat(file); return true; } catch { return false; } };

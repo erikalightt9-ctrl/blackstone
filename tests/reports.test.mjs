@@ -13,7 +13,7 @@ function seeded() {
   const paid = draftPayment(store);
   submitRequest(store, actors.maker, paid.id);
   decideRequest(store, actors.signatory, paid.id, 'approve', {});
-  releasePayment(store, actors.releaser, paid.id, { method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850, payee: 'Metro', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro', remarks: '' });
+  releasePayment(store, actors.releaser, paid.id, { method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850, payee: 'Metro', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro', remarks: '' });
 
   const pending = draftPayment(store, { requestedBy: 'Ben Maker', dateRequested: '2026-09-22' });
   submitRequest(store, actors.maker, pending.id);

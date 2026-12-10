@@ -58,7 +58,8 @@ CREATE TABLE IF NOT EXISTS payment_releases (
   date_released TEXT NOT NULL DEFAULT '', released_by TEXT NOT NULL DEFAULT '', received_by TEXT NOT NULL DEFAULT '',
   remarks TEXT NOT NULL DEFAULT '', recorded_by TEXT NOT NULL, recorded_at TEXT NOT NULL,
   previous_status TEXT, cancelled_by TEXT, cancelled_at TEXT, cancel_reason TEXT NOT NULL DEFAULT '',
-  replaces_id TEXT REFERENCES payment_releases(id)
+  replaces_id TEXT REFERENCES payment_releases(id),
+  signed_by TEXT NOT NULL DEFAULT '', date_signed TEXT NOT NULL DEFAULT '', signed_recorded_by TEXT NOT NULL DEFAULT '', signed_recorded_at TEXT
 );
 CREATE INDEX IF NOT EXISTS payment_release_request ON payment_releases(request_id);
 
@@ -213,6 +214,15 @@ export class Store {
       ['bank_verified_by', 'TEXT'], ['bank_verified_at', 'TEXT'],
     ];
     for (const [name, type] of paymentColumns) if (!requestColumns.has(name)) this.db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
+
+    // A check is signed (by one of the authorized signatories) before it is released.
+    const releaseColumns = new Set(this.db.prepare('PRAGMA table_info(payment_releases)').all().map(column => column.name));
+    for (const [name, type] of [['signed_by', "TEXT NOT NULL DEFAULT ''"], ['date_signed', "TEXT NOT NULL DEFAULT ''"], ['signed_recorded_by', "TEXT NOT NULL DEFAULT ''"], ['signed_recorded_at', 'TEXT']]) {
+      if (!releaseColumns.has(name)) this.db.exec(`ALTER TABLE payment_releases ADD COLUMN ${name} ${type}`);
+    }
+    // Who signed a check, and when, is fixed once it is recorded.
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS payment_release_signature_locked BEFORE UPDATE OF signed_by, date_signed ON payment_releases
+      BEGIN SELECT RAISE(ABORT, 'The signature on a check cannot be changed. Cancel the check and issue a replacement.') WHERE OLD.signed_by <> ''; END;`);
 
     // Where each attached file's bytes are: here, or in R2 (see attachments.mjs).
     for (const table of ['documents', 'payable_documents']) {

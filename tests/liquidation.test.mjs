@@ -107,7 +107,7 @@ test('a payment request is liquidated against its released checks, with refunds 
   submitRequest(store, actors.maker, request.id);
   decideRequest(store, actors.signatory, request.id, 'approve', {});
   releasePayment(store, actors.releaser, request.id, {
-    method: 'Check', bank: 'BDO', checkNumber: '0001', checkDate: '2026-09-22', amount: 850, payee: 'Metro Office Depot',
+    method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO', checkNumber: '0001', checkDate: '2026-09-22', amount: 850, payee: 'Metro Office Depot',
     datePrepared: '2026-09-22', dateReleased: '2026-09-22', receivedBy: 'Courier', remarks: '',
   });
   addExpense(store, actors.maker, request.id, expense(800, 'Office chairs'));

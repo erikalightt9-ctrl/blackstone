@@ -114,7 +114,7 @@ test('a transfer is not released until the bank details are verified', () => {
 test('a check payment releases without a bank verification', () => {
   const store = newStore();
   const request = approved(store);
-  const paid = releasePayment(store, actors.releaser, request.id, release({ method: 'Check', checkNumber: '1001', checkDate: '2026-09-25' }));
+  const paid = releasePayment(store, actors.releaser, request.id, release({ method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', checkNumber: '1001', checkDate: '2026-09-25' }));
   assert.equal(paid.status, 'paid');
 });
 

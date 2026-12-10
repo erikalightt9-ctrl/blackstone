@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { releaseSchema, releaseCheckSchema, cancelCheckSchema, refundSchema } from './schema.mjs';
+import { releaseSchema, releaseCheckSchema, cancelCheckSchema, refundSchema, signCheckSchema, stageOf } from './schema.mjs';
 import { saveAttachment } from './documents.mjs';
 import { assertNotLiquidated } from './liquidation.mjs';
 import { AppError, permit, found } from './errors.mjs';
@@ -35,7 +35,7 @@ function settle(store, row, at) {
 
 // Checks prepared against the same bill but not yet handed over are spoken for already.
 const preparedOnBill = (store, payableId) => store.get(`SELECT COALESCE(SUM(pr.amount_cents), 0) AS n FROM payment_releases pr
-  JOIN requests r ON r.id = pr.request_id WHERE r.payable_id = ? AND pr.status = 'prepared'`, payableId).n;
+  JOIN requests r ON r.id = pr.request_id WHERE r.payable_id = ? AND pr.status IN ('prepared', 'signed')`, payableId).n;
 
 function guardAmount(store, row, amountCents) {
   const { committedCents } = paymentFigures(store, row.id);
@@ -73,25 +73,34 @@ export function releasePayment(store, actor, requestId, input) {
     const amountCents = toCentavos(value.amount);
     const replaced = value.replacesId ? replaceable(store, requestId, value.replacesId) : null;
     guardAmount(store, row, amountCents);
-    if (value.releaseNow) guardTransfer(row, value.method);
+    const stage = stageOf(value);
+    const releaseNow = stage === 'released';
+    const signed = value.method === 'Check' && stage !== 'prepared';
+    if (signed) guardSigner(store, value.signedBy);
+    if (releaseNow) guardTransfer(row, value.method);
     const at = new Date().toISOString();
     const id = randomUUID();
     const position = store.get('SELECT COALESCE(MAX(position), 0) + 1 AS n FROM payment_releases WHERE request_id = ?', requestId).n;
     store.run(`INSERT INTO payment_releases(id, request_id, position, status, method, bank, check_number, check_date, amount_cents, payee,
-        date_prepared, prepared_by, date_released, released_by, received_by, remarks, recorded_by, recorded_at, replaces_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, requestId, position, value.releaseNow ? 'released' : 'prepared', value.method, value.bank, value.checkNumber, value.checkDate,
+        date_prepared, prepared_by, date_released, released_by, received_by, remarks, recorded_by, recorded_at, replaces_id,
+        signed_by, date_signed, signed_recorded_by, signed_recorded_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, requestId, position, stage, value.method, value.bank, value.checkNumber, value.checkDate,
     amountCents, value.payee, value.datePrepared, actor.fullName,
-    value.releaseNow ? value.dateReleased : '', value.releaseNow ? actor.fullName : '', value.releaseNow ? value.receivedBy : '',
-    value.remarks, actor.fullName, at, replaced?.id ?? null);
+    releaseNow ? value.dateReleased : '', releaseNow ? actor.fullName : '', releaseNow ? value.receivedBy : '',
+    value.remarks, actor.fullName, at, replaced?.id ?? null,
+    signed ? value.signedBy : '', signed ? value.dateSigned : '', signed ? actor.fullName : '', signed ? at : null);
     const check = store.get('SELECT * FROM payment_releases WHERE id = ?', id);
     const status = settle(store, row, at);
     const replacing = replaced ? ` (replaces cancelled payment ${replaced.position}, ${describe(replaced)})` : '';
-    const detail = (value.releaseNow
-      ? `Payment ${position} released to ${value.receivedBy} on ${value.dateReleased} - ${describe(check)} for ${value.amount.toFixed(2)}`
-      : `Payment ${position} prepared - ${describe(check)}${value.checkDate ? ` dated ${value.checkDate}` : ''} for ${value.amount.toFixed(2)}, not yet released`) + replacing;
+    const signature = signed ? `, signed by ${value.signedBy} on ${value.dateSigned}` : '';
+    const detail = (releaseNow
+      ? `Payment ${position} released to ${value.receivedBy} on ${value.dateReleased} - ${describe(check)} for ${value.amount.toFixed(2)}${signature}`
+      : stage === 'signed'
+        ? `Payment ${position} prepared and signed - ${describe(check)} dated ${value.checkDate} for ${value.amount.toFixed(2)}${signature}, not yet released`
+        : `Payment ${position} prepared - ${describe(check)}${value.checkDate ? ` dated ${value.checkDate}` : ''} for ${value.amount.toFixed(2)}, ${value.method === 'Check' ? 'awaiting signature' : 'not yet released'}`) + replacing;
     if (replaced) store.log(actor, 'replace', 'check', replaced.id, { status: 'cancelled', detail: `Replaced by payment ${position} - ${describe(check)}` });
-    logCheck(store, actor, value.releaseNow ? 'release' : 'prepare', check, status, detail);
+    logCheck(store, actor, releaseNow ? 'release' : stage === 'signed' ? 'sign' : 'prepare', check, status, detail);
     return getRequest(store, actor, requestId);
   });
 }
@@ -102,7 +111,9 @@ export function releaseCheck(store, actor, checkId, input) {
   const value = releaseCheckSchema.parse(input);
   return store.transaction(() => {
     const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
-    if (check.status !== 'prepared') throw new AppError(`This check is already ${check.status}.`, 409);
+    const ready = check.method === 'Check' ? 'signed' : 'prepared';
+    if (check.method === 'Check' && check.status === 'prepared') throw new AppError(`Payment ${check.position} has not been signed yet. Record the signature first ("Mark signed").`, 409);
+    if (check.status !== ready) throw new AppError(`This check is already ${check.status}.`, 409);
     const row = paymentRequestRow(store, check.request_id);
     transition('payment', 'release', row.status);
     guardTransfer(row, check.method);
@@ -113,6 +124,33 @@ export function releaseCheck(store, actor, checkId, input) {
     const released = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
     logCheck(store, actor, 'release', released, status,
       `Payment ${check.position} released to ${value.receivedBy} on ${value.dateReleased} - ${describe(check)} for ${amountText(check.amount_cents)}`);
+    return getRequest(store, actor, check.request_id);
+  });
+}
+
+// Only the authorized signatories (Settings > final approvers) sign checks.
+function guardSigner(store, name) {
+  const signatories = store.config().finalApprovers;
+  if (!signatories.includes(name)) throw new AppError(`${name} is not an authorized signatory. Choose one of: ${signatories.join(', ')}.`);
+}
+
+// Records that a prepared check has been signed. It may then be released.
+export function signCheck(store, actor, checkId, input) {
+  permit(actor, RELEASER_ROLES);
+  const value = signCheckSchema.parse(input);
+  return store.transaction(() => {
+    const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
+    if (check.method !== 'Check') throw new AppError('Only checks are signed. A transfer is released directly.', 409);
+    if (check.status !== 'prepared') throw new AppError(`Payment ${check.position} is already ${check.status}.`, 409);
+    const row = paymentRequestRow(store, check.request_id);
+    transition('payment', 'release', row.status);
+    guardSigner(store, value.signedBy);
+    const at = new Date().toISOString();
+    store.run("UPDATE payment_releases SET status = 'signed', signed_by = ?, date_signed = ?, signed_recorded_by = ?, signed_recorded_at = ?, remarks = CASE WHEN ? = '' THEN remarks ELSE ? END WHERE id = ?",
+      value.signedBy, value.dateSigned, actor.fullName, at, value.remarks, value.remarks, checkId);
+    const signed = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
+    logCheck(store, actor, 'sign', signed, row.status,
+      `Payment ${check.position} signed by ${value.signedBy} on ${value.dateSigned} - ${describe(check)} for ${amountText(check.amount_cents)}${value.remarks ? ` - ${value.remarks}` : ''}`);
     return getRequest(store, actor, check.request_id);
   });
 }

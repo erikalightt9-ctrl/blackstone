@@ -87,7 +87,7 @@ test('a complete payment request travels the whole API, including both PDF copie
   assert.equal((await raw(`/api/requests/${id}/approve`, { method: 'POST', ...signatory.auth, body: { remarks: 'Verified' } })).status, 200);
   assert.equal((await raw(`/api/requests/${id}/record-payment`, { method: 'POST', ...approver.auth, body: {} })).status, 404, 'the separate record-payment step is gone');
 
-  const releaseBody = { method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 500, payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Supplier courier', remarks: '' };
+  const releaseBody = { method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 500, payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Supplier courier', remarks: '' };
   assert.equal((await raw(`/api/requests/${id}/release`, { method: 'POST', ...maker.auth, body: releaseBody })).status, 403, 'a maker cannot release');
   const released = await json(await raw(`/api/requests/${id}/release`, { method: 'POST', ...releaser.auth, body: releaseBody }));
   assert.equal(released.body.status, 'paid');

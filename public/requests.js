@@ -16,6 +16,13 @@ export function createRequestsView(ctx) {
   const otherCurrencies = foreign => (foreign?.length ? ` + ${foreign.map(item => amount(item.amount, item.currency)).join(' + ')}` : '');
   // Releasing money is the step that cannot be taken back, so it carries the scarlet accent.
   const MONEY_OUT = new Set(['release', 'disburse']);
+  // How far along a check is when it is recorded. A check is normally written first and
+  // signed by an authorized signatory before it is handed over.
+  const STAGES = [
+    { id: 'prepared', label: 'Prepared only (awaiting signature)' },
+    { id: 'signed', label: 'Signed, not yet released' },
+    { id: 'released', label: 'Released now (signed and handed over)' },
+  ];
 
   const liquidation = createLiquidation(ctx, { reopen: id => detail(id), afterChange: async () => { await refresh({ silent: true }); await render(host, kind); } });
   let kind = 'payment', filters = { text: '', status: '', from: '', to: '', categoryId: '' }, host = null, lines = [];
@@ -316,6 +323,7 @@ export function createRequestsView(ctx) {
     document.querySelector('#add-comment')?.addEventListener('click', () => comment(request.id));
     document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => act(request, button.dataset.action)));
     document.querySelectorAll('[data-release-check]').forEach(button => button.addEventListener('click', () => releaseLater(request, button.dataset.releaseCheck)));
+    document.querySelectorAll('[data-sign-check]').forEach(button => button.addEventListener('click', () => signLater(request, button.dataset.signCheck)));
     liquidation.bind(request);
     document.querySelectorAll('[data-cancel-check]').forEach(button => button.addEventListener('click', () => cancelOneCheck(request, button.dataset.cancelCheck)));
     document.querySelectorAll('[data-replace-check]').forEach(button => button.addEventListener('click', () => act(request, 'release', button.dataset.replaceCheck)));
@@ -335,14 +343,16 @@ export function createRequestsView(ctx) {
         ${s.cancelled ? `<div><dt>Cancelled checks</dt><dd>${cur(s.cancelled)}</dd></div>` : ''}
         ${s.refunded ? `<div><dt>Refunded (money back)</dt><dd>${cur(s.refunded)}</dd></div>` : ''}
       </dl>
-      ${request.checks.length ? `<table><thead><tr><th>#</th><th>Check / payment</th><th>Prepared</th><th>Released to</th><th>Status</th><th class="right">Amount</th></tr></thead><tbody>
+      ${request.checks.length ? `<table><thead><tr><th>#</th><th>Check / payment</th><th>Prepared</th><th>Signed</th><th>Released to</th><th>Status</th><th class="right">Amount</th></tr></thead><tbody>
         ${request.checks.map(check => `<tr>
           <td>${esc(check.number)}</td>
           <td>${esc([check.method, check.bank].filter(Boolean).join(' · '))}${check.checkNumber ? `<small>No. <span class="ref">${esc(check.checkNumber)}</span>${check.checkDate ? ` dated ${esc(check.checkDate)}` : ''}</small>` : ''}</td>
           <td>${esc(check.datePrepared)}<small>${esc(check.preparedBy || '')}</small></td>
+          <td>${check.signed ? `${esc(check.signed.date)}<small>${esc(check.signed.by)}</small>` : check.method === 'Check' && check.status !== 'cancelled' ? '<small>Awaiting signature</small>' : '&mdash;'}</td>
           <td>${check.dateReleased ? `${esc(check.dateReleased)}<small>${esc(check.releasedBy)} to ${esc(check.receivedBy)}</small>` : '—'}</td>
           <td>${badge(check.status, check.statusLabel)}
-            ${check.status === 'prepared' && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
+            ${check.status === 'prepared' && check.method === 'Check' && canRelease ? ` <button class="small primary" data-sign-check="${check.id}">Mark signed</button>` : ''}
+            ${((check.status === 'prepared' && check.method !== 'Check') || check.status === 'signed') && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
             ${check.status !== 'cancelled' && request.canCancelChecks ? ` <button class="small danger" data-cancel-check="${check.id}">Cancel</button>` : ''}
             ${check.status === 'cancelled' && canRelease && !request.checks.some(c => c.replacesId === check.id) ? ` <button class="small" data-replace-check="${check.id}">Replace</button>` : ''}
             ${check.cancelled ? `<small>${esc(check.cancelled.reason)} &mdash; ${esc(check.cancelled.by)}, ${esc(stamp(check.cancelled.at))} (was ${esc(check.cancelled.previousStatus)})</small>` : ''}
@@ -409,6 +419,28 @@ export function createRequestsView(ctx) {
   }
 
   // Hands over a check prepared earlier, such as a post-dated one.
+  // Records that the check has come back signed by one of the authorized signatories.
+  function signLater(request, checkId) {
+    const check = request.checks.find(c => c.id === checkId);
+    openDialog(`Mark payment ${check.number} as signed`, `<div class="notice">Check ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}. Record who signed it. It can be released to the payee after this.</div>
+      <div class="form-grid"><label class="field">Signed by<select id="signedBy">${boot().signatories.map(name => `<option${name === request.finalApprover ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
+      <label class="field">Date signed<input id="dateSigned" type="date" value="${today()}"></label>
+      <label class="field full">Remarks<textarea id="remarks"></textarea></label></div>`,
+    '<button id="back">Back</button><button class="primary" id="confirm">Mark signed</button>');
+    document.querySelector('#back').addEventListener('click', () => detail(request.id));
+    document.querySelector('#confirm').addEventListener('click', async () => {
+      const body = { signedBy: document.querySelector('#signedBy').value, dateSigned: document.querySelector('#dateSigned').value, remarks: document.querySelector('#remarks').value.trim() };
+      try {
+        const updated = await api(`/checks/${checkId}/sign`, body);
+        toast(`Payment ${check.number} signed by ${body.signedBy}. It can now be released.`);
+        await refresh({ silent: true });
+        await render(host, kind);
+        detail(request.id);
+        void updated;
+      } catch (error) { fail(error); }
+    });
+  }
+
   function releaseLater(request, checkId) {
     const check = request.checks.find(c => c.id === checkId);
     openDialog(`Release payment ${check.number}`, `<div class="notice">${esc(check.method)} ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}. Record who received it and when.</div>
@@ -478,12 +510,14 @@ export function createRequestsView(ctx) {
     }),
     release: (request, replaced) => ({
       title: replaced ? `Replace payment ${replaced.number}` : 'Add check / payment',
-      note: `${replaced ? `Replacement for cancelled payment ${replaced.number} (${replaced.method} ${replaced.checkNumber || ''}, ${money(replaced.amount)}). ` : ''}One check or transfer under ${request.number}. A request may be paid by several, post-dated ones included. ${money(request.paymentSummary?.available ?? request.total)} can still be paid against the approved ${money(request.total)}. Choose "Prepared only" for a check written now and handed over later.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
-      fields: [['releaseNow', 'Release now?', 'select', ['Released now', 'Prepared only'], 'Released now'],
+      note: `${replaced ? `Replacement for cancelled payment ${replaced.number} (${replaced.method} ${replaced.checkNumber || ''}, ${money(replaced.amount)}). ` : ''}One check or transfer under ${request.number}. A request may be paid by several, post-dated ones included. ${money(request.paymentSummary?.available ?? request.total)} can still be paid against the approved ${money(request.total)}. A check is normally recorded as "Prepared only", then marked signed once an authorized signatory (${boot().signatories.join(" or ")}) has signed it, then released when it is handed over.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
+      fields: [['stage', 'Stage', 'select', STAGES.map(s => s.label), STAGES[0].label],
         ['method', 'Payment method', 'select', boot().paymentMethods, request.paymentMethod], ['bank', 'Bank', 'text', null, request.payeeBank], ['checkNumber', 'Check number', 'text'],
         ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, replaced?.amount ?? request.paymentSummary?.available ?? request.total],
         ['payee', 'Payee', 'text', null, request.payee || request.requestedBy],
-        ['datePrepared', 'Date prepared', 'date', null, today()], ['dateReleased', 'Date released', 'date', null, today()],
+        ['datePrepared', 'Date prepared', 'date', null, today()],
+        ['signedBy', 'Signed by (checks)', 'select', boot().signatories, request.finalApprover], ['dateSigned', 'Date signed', 'date', null, today()],
+        ['dateReleased', 'Date released', 'date', null, today()],
         ['receivedBy', 'Received by', 'text'], ['remarks', 'Remarks', 'textarea']],
     }),
     disburse: () => ({ title: 'Disburse petty cash', note: `The petty cash fund will be reduced immediately. Balance on hand: ${money(boot().dashboard.pettyCash.balance)}.`, fields: [['entryDate', 'Date disbursed', 'date', null, today()], ['receivedBy', 'Received by', 'text'], ['remarks', 'Remarks', 'textarea']] }),
@@ -519,8 +553,11 @@ export function createRequestsView(ctx) {
         body[id] = element.value.trim();
       }
       if (action === 'release') {
-        body.releaseNow = body.releaseNow !== 'Prepared only';
-        if (!body.releaseNow) { body.dateReleased = ''; body.receivedBy = ''; }
+        body.stage = STAGES.find(s => s.label === body.stage).id;
+        delete body.releaseNow;
+        if (body.stage !== 'released') { body.dateReleased = ''; body.receivedBy = ''; }
+        if (body.method !== 'Check' || body.stage === 'prepared') { body.signedBy = ''; body.dateSigned = ''; }
+        if (body.method !== 'Check' && body.stage === 'signed') { toast('Only checks are signed. Choose "Prepared only" or "Released now" for this payment method.', true); return; }
         if (replacesId) body.replacesId = replacesId;
       }
       send(request, action, body);

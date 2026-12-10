@@ -98,8 +98,9 @@ export function shapeRequest(store, row, actor = null) {
   }
   return request;
 }
-// A check is prepared, then released; a cancelled one stays on file (see payments.mjs).
-export const CHECK_STATUS_LABELS = { prepared: 'Prepared, not released', released: 'Released', cancelled: 'CANCELLED' };
+// A check is prepared, signed, then released (a transfer skips signing); a cancelled one
+// stays on file (see payments.mjs).
+export const CHECK_STATUS_LABELS = { prepared: 'Prepared, awaiting signature', signed: 'Signed, not yet released', released: 'Released', cancelled: 'CANCELLED' };
 export const shapeCheck = row => ({
   id: row.id, requestId: row.request_id, number: row.position, status: row.status, statusLabel: CHECK_STATUS_LABELS[row.status] || row.status,
   method: row.method, bank: row.bank, checkNumber: row.check_number, checkDate: row.check_date, amount: toPeso(row.amount_cents),
@@ -108,13 +109,14 @@ export const shapeCheck = row => ({
   recordedBy: row.recorded_by, recordedAt: row.recorded_at,
   cancelled: row.status === 'cancelled' ? { by: row.cancelled_by, at: row.cancelled_at, reason: row.cancel_reason, previousStatus: row.previous_status } : null,
   replacesId: row.replaces_id || '',
+  signed: row.signed_by ? { by: row.signed_by, date: row.date_signed, recordedBy: row.signed_recorded_by, at: row.signed_recorded_at } : null,
 });
 // What a request's checks add up to: released (handed over), prepared (written, not yet handed
 // over) and committed (both), cancelled ones excluded.
 export function paymentFigures(store, requestId) {
   const sum = status => store.get('SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_releases WHERE request_id = ? AND status = ?', requestId, status).n;
   const releasedCents = sum('released');
-  const preparedCents = sum('prepared');
+  const preparedCents = sum('prepared') + sum('signed');
   const refundedCents = store.get('SELECT COALESCE(SUM(amount_cents), 0) AS n FROM payment_refunds WHERE request_id = ?', requestId).n;
   return { releasedCents, preparedCents, committedCents: releasedCents + preparedCents, cancelledCents: sum('cancelled'), refundedCents };
 }

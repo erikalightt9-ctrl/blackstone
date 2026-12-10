@@ -94,7 +94,7 @@ test('the full payment request flow records a complete history', () => {
   submitRequest(store, actors.maker, request.id);
   decideRequest(store, actors.signatory, request.id, 'approve', {});
   const paid = releasePayment(store, actors.releaser, request.id, {
-    method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850,
+    method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850,
     payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23',
     receivedBy: 'Metro Office Depot courier', remarks: '',
   });
@@ -114,7 +114,7 @@ test('a payment may not exceed the approved total and can only be released once'
   submitRequest(store, actors.maker, request.id);
   decideRequest(store, actors.signatory, request.id, 'approve', {});
   const details = {
-    method: 'Check', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850,
+    method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO', checkNumber: '0012345', checkDate: '2026-09-22', amount: 850,
     payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-23',
     receivedBy: 'Metro Office Depot courier', remarks: '',
   };
@@ -131,9 +131,9 @@ test('a check payment demands a check number and date', () => {
   submitRequest(store, actors.maker, request.id);
   decideRequest(store, actors.signatory, request.id, 'approve', {});
   const base = { bank: 'BDO', amount: 850, payee: 'Metro', datePrepared: '2026-09-22', dateReleased: '2026-09-23', receivedBy: 'Metro', remarks: '' };
-  assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...base, method: 'Check', checkNumber: '', checkDate: '' }), /check number and check date/);
+  assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...base, method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', checkNumber: '', checkDate: '' }), /check number and check date/);
   assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...base, method: 'Bank Transfer', checkNumber: '', checkDate: '' }), /names no bank account/);
-  const check = releasePayment(store, actors.releaser, request.id, { ...base, method: 'Check', checkNumber: '1001', checkDate: '2026-09-23' });
+  const check = releasePayment(store, actors.releaser, request.id, { ...base, method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', checkNumber: '1001', checkDate: '2026-09-23' });
   assert.equal(check.status, 'paid');
   store.close();
 });

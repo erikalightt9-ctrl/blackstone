@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/store.mjs';
 import { submitRequest, decideRequest, getRequest } from '../src/requests.mjs';
-import { releasePayment, releaseCheck } from '../src/payments.mjs';
+import { releasePayment, releaseCheck, signCheck } from '../src/payments.mjs';
 import { newStore, actors, draftPayment } from './helpers.mjs';
 
 // draftPayment totals 850.00.
@@ -13,7 +13,7 @@ function approved(store, overrides = {}) {
   return request;
 }
 const check = (overrides = {}) => ({
-  method: 'Check', bank: 'BDO', checkNumber: '0001', checkDate: '2026-09-22', amount: 300,
+  method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO', checkNumber: '0001', checkDate: '2026-09-22', amount: 300,
   payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-22', receivedBy: 'Courier', remarks: '', ...overrides,
 });
 
@@ -48,6 +48,7 @@ test('a post-dated check is prepared now and released later, and is spoken for m
   assert.deepEqual(prepared.paymentSummary, { approved: 850, released: 0, prepared: 850, remaining: 850, available: 0, cancelled: 0, refunded: 0 });
   assert.throws(() => releasePayment(store, actors.releaser, request.id, check({ amount: 1 })), /more than the 0\.00 remaining/, 'the prepared check already covers the total');
 
+  signCheck(store, actors.releaser, prepared.checks[0].id, { signedBy: 'Demry Cheng', dateSigned: '2026-12-29' });
   const released = releaseCheck(store, actors.releaser, prepared.checks[0].id, { dateReleased: '2026-12-30', receivedBy: 'Supplier' });
   assert.equal(released.status, 'paid');
   assert.equal(released.checks[0].receivedBy, 'Supplier');

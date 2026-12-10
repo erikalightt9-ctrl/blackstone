@@ -12,7 +12,7 @@ function approved(store) {
   return request;
 }
 const check = (overrides = {}) => ({
-  method: 'Check', bank: 'BDO', checkNumber: '0001', checkDate: '2026-09-22', amount: 400,
+  method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO', checkNumber: '0001', checkDate: '2026-09-22', amount: 400,
   payee: 'Metro Office Depot', datePrepared: '2026-09-22', dateReleased: '2026-09-22', receivedBy: 'Courier', remarks: '', ...overrides,
 });
 const bounced = { reason: 'The bank rejected or did not accept the check', details: 'Returned by BDO: signature mismatch' };

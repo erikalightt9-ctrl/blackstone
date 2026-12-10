@@ -44,7 +44,7 @@ const supplies = file('payment', '2026-09-08', 'Angela Din', 'Metro Office Depot
 ]);
 submitRequest(store, maker, supplies.id);
 decideRequest(store, erika, supplies.id, 'approve', { remarks: 'Verified against the supplier quotation' });
-releasePayment(store, erika, supplies.id, { method: 'Check', bank: 'BDO Unibank', checkNumber: '0012345', checkDate: '2026-09-10', amount: 3200, payee: 'Metro Office Depot', datePrepared: '2026-09-10', dateReleased: '2026-09-11', receivedBy: 'R. Lim, Metro Office Depot', remarks: 'Picked up by the supplier representative' });
+releasePayment(store, erika, supplies.id, { method: 'Check', signedBy: 'Vicente Cheng', dateSigned: '2026-09-21', bank: 'BDO Unibank', checkNumber: '0012345', checkDate: '2026-09-10', amount: 3200, payee: 'Metro Office Depot', datePrepared: '2026-09-10', dateReleased: '2026-09-11', receivedBy: 'R. Lim, Metro Office Depot', remarks: 'Picked up by the supplier representative' });
 
 // One waiting for approval, one still a draft, one cancelled after approval.
 const professional = file('payment', '2026-09-16', 'Angela Din', 'Cruz & Associates', 'Third quarter statutory audit fee', 'Demry Cheng', [
