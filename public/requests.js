@@ -81,15 +81,19 @@ export function createRequestsView(ctx) {
       ['draft', 'Drafts', card.count.draft, card.amount.draft],
       ['submitted', 'Pending approval', card.forApproval, card.forApprovalAmount],
       ['approved', kind === 'payment' ? 'Approved, for release' : 'Approved, for disbursement', card.count.approved, card.amount.approved],
-      ...(kind === 'payment' ? [['check-issued', 'Check issued', card.checkIssued?.count ?? 0, card.checkIssued?.amount ?? 0],
-        ['partial', 'Partially released', card.count.partial, card.amount.partial]] : []),
+      ...(kind === 'payment' ? [['partial', 'Partially released', card.count.partial, card.amount.partial]] : []),
       [paid, kind === 'payment' ? 'Fully released' : 'Disbursed', card.count[paid], card.amount[paid]],
-      ...(kind === 'payment' ? [['check-released', 'Released', card.checkReleased?.count ?? 0, card.checkReleased?.amount ?? 0]] : []),
+    ];
+    // A second row, under the stages: where the checks stand, and what was cancelled.
+    const more = [
+      ...(kind === 'payment' ? [['check-issued', 'Check issued', card.checkIssued?.count ?? 0, card.checkIssued?.amount ?? 0],
+        ['check-released', 'Released', card.checkReleased?.count ?? 0, card.checkReleased?.amount ?? 0]] : []),
       ['cancelled', 'Cancelled', card.count.cancelled, card.amount.cancelled],
     ];
-    return `<section class="module"><div class="tiles">${stages.map(([status, label, count, amount]) =>
-      `<button class="tile${filters.status === status ? ' selected' : ''}" data-filter="${status}" aria-pressed="${filters.status === status}">
-        <strong>${esc(count)}</strong><span>${esc(label)}</span><em>${money(amount)}</em></button>`).join('')}</div></section>`;
+    const tile = ([status, label, count, amount]) => `<button class="tile${filters.status === status ? ' selected' : ''}" data-filter="${status}" aria-pressed="${filters.status === status}">
+        <strong>${esc(count)}</strong><span>${esc(label)}</span><em>${money(amount)}</em></button>`;
+    return `<section class="module"><div class="tiles">${stages.map(tile).join('')}</div></section>
+      <section class="module check-tiles"><div class="tiles">${more.map(tile).join('')}</div></section>`;
   }
   function apply() {
     for (const key of Object.keys(filters)) filters[key] = host.querySelector(`#f-${key}`)?.value || '';
