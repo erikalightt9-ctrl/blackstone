@@ -14,8 +14,8 @@ export const KINDS = ['payment', 'petty_cash'];
 // the approved amount it is "partial"; once released in full it is "paid".
 export const STATUSES = ['draft', 'submitted', 'approved', 'partial', 'paid', 'disbursed', 'rejected', 'cancelled'];
 export const STATUS_LABELS = {
-  draft: 'Draft', submitted: 'For Approval', approved: 'Approved', partial: 'Partially Released',
-  paid: 'Fully Released', disbursed: 'Disbursed', rejected: 'Rejected', cancelled: 'CANCELLED',
+  draft: 'Draft', submitted: 'For Approval', approved: 'Approved', partial: 'Partially Disbursed',
+  paid: 'Fully Disbursed', disbursed: 'Disbursed', rejected: 'Rejected', cancelled: 'CANCELLED',
 };
 export const KIND_LABELS = { payment: 'Payment Request', petty_cash: 'Petty Cash Request' };
 

@@ -23,12 +23,12 @@ test('one payment request is paid by several checks under the same number, parti
   const first = releasePayment(store, actors.releaser, request.id, check());
   assert.equal(first.number, request.number, 'the request number never changes');
   assert.equal(first.status, 'partial');
-  assert.equal(first.statusLabel, 'Partially Released');
+  assert.equal(first.statusLabel, 'Partially Disbursed');
   assert.deepEqual(first.paymentSummary, { approved: 850, released: 300, prepared: 0, remaining: 550, available: 550, cancelled: 0, refunded: 0 });
 
   const done = releasePayment(store, actors.releaser, request.id, check({ checkNumber: '0002', checkDate: '2026-10-22', amount: 550 }));
   assert.equal(done.status, 'paid');
-  assert.equal(done.statusLabel, 'Fully Released');
+  assert.equal(done.statusLabel, 'Fully Disbursed');
   assert.equal(done.checks.length, 2);
   assert.deepEqual(done.checks.map(c => [c.number, c.checkNumber, c.amount, c.status]), [[1, '0001', 300, 'released'], [2, '0002', 550, 'released']]);
   assert.equal(done.paymentSummary.remaining, 0);

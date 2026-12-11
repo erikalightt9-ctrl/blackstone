@@ -5,7 +5,7 @@ import { transition, availableActions, isEditable, isFinanciallyLocked, isTermin
 test('a payment request runs Draft to Released in three moves', () => {
   assert.equal(transition('payment', 'submit', 'draft'), 'submitted');
   assert.equal(transition('payment', 'approve', 'submitted'), 'approved');
-  // Releasing a check keeps the status; payments.mjs then sets Partially or Fully Released.
+  // Releasing a check keeps the status; payments.mjs then sets Partially or Fully Disbursed.
   assert.equal(transition('payment', 'release', 'approved'), 'approved');
   assert.equal(transition('payment', 'release', 'partial'), 'partial', 'another check under the same request');
   assert.throws(() => transition('payment', 'release', 'submitted'), /cannot be released/);

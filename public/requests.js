@@ -85,8 +85,8 @@ export function createRequestsView(ctx) {
       ...(balanceFirst ? [] : [['draft', 'Drafts', card.count.draft, card.amount.draft]]),
       ['submitted', 'Pending approval', card.forApproval, card.forApprovalAmount],
       ['approved', kind === 'payment' ? 'Approved, for release' : 'Approved, for disbursement', card.count.approved, card.amount.approved],
-      ...(kind === 'payment' ? [['partial', 'Partially released', card.count.partial, card.amount.partial]] : []),
-      [paid, kind === 'payment' ? 'Fully released' : 'Disbursed', card.count[paid], card.amount[paid]],
+      ...(kind === 'payment' ? [['partial', 'Partially disbursed', card.count.partial, card.amount.partial]] : []),
+      [paid, kind === 'payment' ? 'Fully disbursed' : 'Disbursed', card.count[paid], card.amount[paid]],
       ...(kind === 'payment' ? [] : [['cancelled', 'Cancelled', card.count.cancelled, card.amount.cancelled]]),
     ];
     // A second row, under the stages: where the checks stand, and what was cancelled.

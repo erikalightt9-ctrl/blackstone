@@ -548,8 +548,8 @@ function paymentCard(payment) {
       ${tile('Drafts', payment.count.draft, money(payment.amount.draft), ['payment', 'draft'])}
       ${tile('For approval', payment.forApproval, money(payment.forApprovalAmount), ['payment', 'submitted'])}
       ${tile('Approved, for release', payment.count.approved, money(payment.amount.approved), ['payment', 'approved'])}
-      ${tile('Partially released', payment.count.partial, money(payment.amount.partial), ['payment', 'partial'])}
-      ${tile('Fully released', payment.count.paid, money(payment.amount.paid), ['payment', 'paid'])}
+      ${tile('Partially disbursed', payment.count.partial, money(payment.amount.partial), ['payment', 'partial'])}
+      ${tile('Fully disbursed', payment.count.paid, money(payment.amount.paid), ['payment', 'paid'])}
       ${tile('Cancelled', payment.count.cancelled, money(payment.amount.cancelled), ['payment', 'cancelled'])}
       ${tile('Rejected', payment.count.rejected, money(payment.amount.rejected), ['payment', 'rejected'])}
     </div>

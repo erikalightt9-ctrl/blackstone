@@ -19,7 +19,7 @@ const prepared = (overrides = {}) => ({
 const handover = { dateReleased: '2026-12-11', receivedBy: 'Kevin Roy Pineda' };
 const signature = { signedBy: 'Vicente Cheng', dateSigned: '2026-12-10' };
 
-test('the Releaser issues the check unsigned; the Approver\'s "Signed" makes the request Fully Released', () => {
+test('the Releaser issues the check unsigned; the Approver\'s "Signed" makes the request Fully Disbursed', () => {
   const store = newStore();
   const request = approved(store);
   const one = releasePayment(store, actors.releaser, request.id, prepared());
@@ -32,7 +32,7 @@ test('the Releaser issues the check unsigned; the Approver\'s "Signed" makes the
   assert.ok(!getRequest(store, actors.releaser, request.id).canSignChecks, 'the Releaser does not');
 
   const signed = signCheck(store, actors.signatory, id, signature);
-  assert.deepEqual([signed.status, signed.statusLabel, signed.checks[0].status, signed.checks[0].statusLabel], ['paid', 'Fully Released', 'signed', 'Signed, ready for release']);
+  assert.deepEqual([signed.status, signed.statusLabel, signed.checks[0].status, signed.checks[0].statusLabel], ['paid', 'Fully Disbursed', 'signed', 'Signed, ready for release']);
   assert.deepEqual({ ...signed.checks[0].signed, at: undefined }, { by: 'Vicente Cheng', date: '2026-12-10', recordedBy: actors.signatory.fullName, at: undefined });
   assert.deepEqual([signed.paymentSummary.released, signed.paymentSummary.remaining], [850, 0]);
   assert.match(signed.history.at(-1).detail, /Payment 1 signed by Vicente Cheng on 2026-12-10.*ready for release/);
@@ -41,13 +41,13 @@ test('the Releaser issues the check unsigned; the Approver\'s "Signed" makes the
   assert.throws(() => store.run("UPDATE payment_releases SET signed_by = 'Someone' WHERE id = ?", id), /signature on a check cannot be changed/);
   assert.throws(() => recordRefund(store, actors.releaser, request.id, { amount: 1, dateReceived: '2026-12-12', reference: 'X', document: { name: 'a.pdf', mime: 'application/pdf', content: 'JVBERg==' } }), /nothing to refund/, 'a signed check has not reached the payee yet');
 
-  // The Releaser then hands it over and records who received it; the request stays Fully Released.
+  // The Releaser then hands it over and records who received it; the request stays Fully Disbursed.
   const released = releaseCheck(store, actors.releaser, id, handover);
   assert.deepEqual([released.status, released.checks[0].status, released.checks[0].receivedBy], ['paid', 'released', 'Kevin Roy Pineda']);
   store.close();
 });
 
-test('signing part of the amount makes the request Partially Released', () => {
+test('signing part of the amount makes the request Partially Disbursed', () => {
   const store = newStore();
   const request = approved(store);
   const two = releasePayment(store, actors.releaser, request.id, prepared({ amount: 400 }));

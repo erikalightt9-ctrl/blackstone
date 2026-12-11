@@ -121,7 +121,7 @@ test('a payment may not exceed the approved total and can only be released once'
   assert.throws(() => releasePayment(store, actors.releaser, request.id, { ...details, amount: 900 }), /more than the 850\.00 remaining on this request/);
   const paid = releasePayment(store, actors.releaser, request.id, details);
   assert.equal(paid.status, 'paid');
-  assert.throws(() => releasePayment(store, actors.releaser, request.id, details), /A Fully Released Payment Request cannot be released/);
+  assert.throws(() => releasePayment(store, actors.releaser, request.id, details), /A Fully Disbursed Payment Request cannot be released/);
   store.close();
 });
 
