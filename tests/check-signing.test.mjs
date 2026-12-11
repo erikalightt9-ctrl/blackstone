@@ -121,3 +121,16 @@ test('the Check issued and Released cards count requests by where their checks s
   assert.deepEqual([ids('check-issued'), ids('check-released')], [[], [request.id]]);
   store.close();
 });
+
+test('the Releaser can record who signed a check while disbursing it, in one step', () => {
+  const store = newStore();
+  const request = approved(store);
+  const id = releasePayment(store, actors.releaser, request.id, prepared()).checks[0].id;
+  assert.throws(() => releaseCheck(store, actors.releaser, id, handover), /has not been signed yet.*Demry Cheng or Vicente Cheng/);
+  assert.throws(() => releaseCheck(store, actors.releaser, id, { ...handover, signedBy: 'Juan Dela Cruz', dateSigned: '2026-12-10' }), /not an authorized signatory/);
+  assert.throws(() => releaseCheck(store, actors.releaser, id, { ...handover, signedBy: 'Demry Cheng' }), /date the check was signed/);
+  const done = releaseCheck(store, actors.releaser, id, { ...handover, ...signature });
+  assert.deepEqual([done.status, done.checks[0].status, done.checks[0].signed.by, done.checks[0].receivedBy], ['paid', 'released', 'Vicente Cheng', 'Kevin Roy Pineda']);
+  assert.match(done.history.at(-1).detail, /signed by Vicente Cheng on 2026-12-10 and released to Kevin Roy Pineda/);
+  store.close();
+});

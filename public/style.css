@@ -690,3 +690,5 @@ button.ref-link:hover, button.ref-link:focus-visible { text-decoration: underlin
 .quick-menu button.danger strong { color: var(--red); }
 .quick-menu button[disabled] { cursor: not-allowed; opacity: .55; }
 .quick-menu button[disabled]:hover { background: none; }
+.quick-menu button.current { background: var(--card-2); }
+.quick-menu button.current strong { color: var(--brand); }

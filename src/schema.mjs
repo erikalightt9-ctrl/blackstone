@@ -132,11 +132,15 @@ export const liquidationReturnSchema = z.object({
 }).strict();
 
 // Handing over a check that was prepared earlier.
+// Handing over a check. An unsigned check is signed and handed over in the same step: the
+// Releaser records which authorized signatory signed it.
 export const releaseCheckSchema = z.object({
   dateReleased: isoDate,
   receivedBy: text(160),
+  signedBy: optionalText(160),
+  dateSigned: isoDate.optional().or(z.literal('')),
   remarks: optionalText(2000),
-}).strict();
+}).strict().refine(v => !v.signedBy || v.dateSigned, { message: 'Enter the date the check was signed.', path: ['dateSigned'] });
 
 export const disburseSchema = z.object({
   entryDate: isoDate,

@@ -116,38 +116,40 @@ export function createRequestsView(ctx) {
   const mayHandOver = request => (request.actions || []).includes('release')
     || (['admin', 'approver'].includes(auth().user.role) && ['approved', 'partial', 'paid'].includes(request.status));
 
-  // An approved payment's release, as the Releaser thinks of it.
-  const RELEASE_CHOICES = [['release:issued', 'Check issued', 'Prepared, awaiting signature'], ['release:disbursed', 'Disbursed', 'Signed and handed over to the payee']];
+  // A payment's status menu is always these four choices, the current one ticked. What each
+  // one does depends on the checks already on file (see payChoice).
+  const PAY_CHOICES = [['pay:issued', 'Check issued'], ['pay:partial', 'Partially disbursed'], ['pay:full', 'Fully disbursed'], ['pay:cancel', 'Cancelled']];
+  const pendingChecks = request => (request.checks || []).filter(c => c.status === 'prepared' || c.status === 'signed');
+  function currentChoice(request) {
+    if (request.status === 'cancelled') return 'pay:cancel';
+    if (pendingChecks(request).length) return 'pay:issued';
+    if (request.status === 'paid') return 'pay:full';
+    if (request.status === 'partial') return 'pay:partial';
+    return '';
+  }
   async function quickMenu(button) {
     document.querySelector('.quick-menu')?.remove();
     const id = button.dataset.quick;
     let request;
     try { request = await api(`/requests/${id}`); } catch (error) { fail(error); return; }
-    const remaining = request.paymentSummary?.available ?? request.total;
-    // Checks already recorded: sign them (the Approver) or hand them over (a Releaser).
-    const onFile = kind !== 'payment' ? [] : (request.checks || []).flatMap(check => {
-      const name = check.method === 'Check' && check.checkNumber ? `check ${check.checkNumber}` : check.method;
-      if (check.status === 'prepared' && check.method === 'Check') {
-        return request.canSignChecks ? [[`sign:${check.id}`, `Signed - ${name}`, 'Sir VCC or Sir Demry has signed it']]
-          : [[`wait:${check.id}`, `Awaiting signature - ${name}`, 'The Approver clicks Signed once it is signed']];
-      }
-      if ((check.status === 'prepared' || check.status === 'signed') && mayHandOver(request)) return [[`handover:${check.id}`, `Disbursed - ${name}`, 'Handed over to the payee']];
-      return [];
-    });
-    const choices = [...onFile, ...(request.actions || []).flatMap(action => action === 'release' && kind === 'payment'
-      ? (remaining > 0 ? RELEASE_CHOICES : [])
-      : [[action, action === 'approve' && isApprover() ? 'Approve' : action === 'disburse' ? 'Disbursed' : action === 'cancel' ? 'Cancelled' : ACTION_LABELS[action] || action, '']])];
-    // Cancelling an approved request is the Administrator's; others see why it is unavailable.
-    if (['approved', 'partial'].includes(request.status) && !(request.actions || []).includes('cancel')) choices.push(['cancel:locked', 'Cancelled', 'Administrator only, once approved']);
-    // Cancel and reject go last, away from the everyday choices.
-    const last = c => ['cancel', 'reject', 'cancel:locked'].includes(c[0]);
-    choices.sort((x, y) => last(x) - last(y));
-    choices.push(['open', 'Open details', `${request.number} · ${request.statusLabel}`]);
+    let choices;
+    if (kind === 'payment') {
+      const current = currentChoice(request);
+      choices = PAY_CHOICES.map(([choice, label]) => [choice, label, choice === current ? 'Current status' : '']);
+      // The Approver records the signature from here too.
+      if (request.canSignChecks) choices.unshift(...pendingChecks(request).filter(c => c.status === 'prepared' && c.method === 'Check')
+        .map(c => [`sign:${c.id}`, `Signed - check ${c.checkNumber || c.number}`, 'Sir VCC or Sir Demry has signed it']));
+    } else {
+      choices = (request.actions || []).map(action => [action, action === 'approve' && isApprover() ? 'Approve' : action === 'disburse' ? 'Disbursed' : action === 'cancel' ? 'Cancelled' : ACTION_LABELS[action] || action, '']);
+      const last = c => ['cancel', 'reject'].includes(c[0]);
+      choices.sort((x, y) => last(x) - last(y));
+    }
+    choices.push(['open', 'Open details', '']);
     const menu = document.createElement('div');
     menu.className = 'quick-menu';
     menu.setAttribute('role', 'menu');
     menu.innerHTML = `<div class="quick-menu-head">${esc(request.number)} &middot; ${esc(request.statusLabel)}</div>`
-      + choices.map(([choice, label, note]) => `<button type="button" role="menuitem" data-choice="${choice}"${choice === 'cancel:locked' || choice.startsWith('wait:') ? ' disabled' : choice === 'cancel' || choice === 'reject' ? ' class="danger"' : ''}><strong>${esc(label)}</strong>${note && choice !== 'open' ? `<small>${esc(note)}</small>` : ''}</button>`).join('');
+      + choices.map(([choice, label, note]) => `<button type="button" role="menuitem" data-choice="${choice}"${note === 'Current status' ? ' class="current"' : choice === 'cancel' || choice === 'reject' || choice === 'pay:cancel' ? ' class="danger"' : ''}><strong>${note === 'Current status' ? '&#10003; ' : ''}${esc(label)}</strong>${note ? `<small>${esc(note)}</small>` : ''}</button>`).join('');
     document.body.append(menu);
     const box = button.getBoundingClientRect();
     menu.style.top = `${window.scrollY + box.bottom + 6}px`;
@@ -160,9 +162,33 @@ export function createRequestsView(ctx) {
       const [action, mode = ''] = item.dataset.choice.split(':');
       if (action === 'open') detail(id);
       else if (action === 'sign') signLater(request, mode);
-      else if (action === 'handover') releaseLater(request, mode);
+      else if (action === 'pay') payChoice(request, mode);
       else act(request, action, '', { mode });
     }));
+  }
+
+  function payChoice(request, which) {
+    const actions = request.actions || [];
+    const remaining = request.paymentSummary?.available ?? request.total;
+    const pending = pendingChecks(request);
+    const name = check => check.method === 'Check' && check.checkNumber ? `Check ${check.checkNumber}` : `Payment ${check.number}`;
+    if (which === 'cancel') {
+      if (request.status === 'cancelled') { toast(`${request.number} is already cancelled.`); return; }
+      if (!actions.includes('cancel')) { toast('Only the Administrator can cancel a request once it is approved.', true); return; }
+      act(request, 'cancel');
+      return;
+    }
+    if (!mayHandOver(request)) { toast('Only a Releaser records checks and disbursements.', true); return; }
+    if (which === 'issued') {
+      if (remaining > 0 && actions.includes('release')) { act(request, 'release', '', { mode: 'issued' }); return; }
+      toast(pending.length ? `${pending.map(name).join(', ')} is already issued for ${request.number}.` : `${request.number} has no amount left to pay.`);
+      return;
+    }
+    // Partially or fully disbursed: hand over a check already issued, or record a new payment.
+    const ready = pending.find(c => c.status === 'signed') || pending[0];
+    if (ready) { releaseLater(request, ready.id, `${which === 'partial' ? 'Partially' : 'Fully'} disbursed - ${name(ready)}`); return; }
+    if (remaining > 0 && actions.includes('release')) { act(request, 'release', '', { mode: which }); return; }
+    toast(`${request.number} is already fully disbursed.`);
   }
 
   const table = rows => `<table><thead><tr><th>Reference</th><th>Date</th><th>Requested by</th><th>Payee</th><th>Purpose</th>
@@ -427,7 +453,7 @@ export function createRequestsView(ctx) {
           <td>${check.dateReleased ? `${esc(check.dateReleased)}<small>${esc(check.releasedBy)} to ${esc(check.receivedBy)}</small>` : '—'}</td>
           <td>${badge(check.status, check.statusLabel)}
             ${check.status === 'prepared' && check.method === 'Check' && request.canSignChecks ? ` <button class="small primary" data-sign-check="${check.id}">Signed</button>` : ''}
-            ${((check.status === 'prepared' && check.method !== 'Check') || check.status === 'signed') && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
+            ${['prepared', 'signed'].includes(check.status) && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
             ${check.status !== 'cancelled' && request.canCancelChecks ? ` <button class="small danger" data-cancel-check="${check.id}">Cancel</button>` : ''}
             ${check.status === 'cancelled' && canRelease && !request.checks.some(c => c.replacesId === check.id) ? ` <button class="small" data-replace-check="${check.id}">Replace</button>` : ''}
             ${check.cancelled ? `<small>${esc(check.cancelled.reason)} &mdash; ${esc(check.cancelled.by)}, ${esc(stamp(check.cancelled.at))} (was ${esc(check.cancelled.previousStatus)})</small>` : ''}
@@ -515,16 +541,22 @@ export function createRequestsView(ctx) {
     });
   }
 
-  function releaseLater(request, checkId) {
+  // Disbursing a check: an unsigned one is signed and handed over in the same step, so the
+  // form also asks which authorized signatory signed it.
+  function releaseLater(request, checkId, title = '') {
     const check = request.checks.find(c => c.id === checkId);
-    openDialog(`Release payment ${check.number}`, `<div class="notice">${esc(check.method)} ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}. Record who received it and when.</div>
-      <div class="form-grid"><label class="field">Date released<input id="dateReleased" type="date" value="${today()}"></label>
+    const signs = check.method === 'Check' && check.status === 'prepared';
+    openDialog(title || `Release payment ${check.number}`, `<div class="notice">${esc(check.method)} ${esc(check.bank || '')} ${esc(check.checkNumber || '')} for ${esc(amount(check.amount, request.currency))}. ${signs ? 'Record who signed it, who received it and when.' : 'Record who received it and when.'}</div>
+      <div class="form-grid">${signs ? `<label class="field">Signed by<select id="signedBy">${boot().signatories.map(name => `<option${name === request.finalApprover ? ' selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
+      <label class="field">Date signed<input id="dateSigned" type="date" value="${today()}"></label>` : ''}
+      <label class="field">Date released<input id="dateReleased" type="date" value="${today()}"></label>
       <label class="field">Received by<input id="receivedBy"></label>
       <label class="field full">Remarks<textarea id="remarks"></textarea></label></div>`,
     '<button id="back">Back</button><button class="important" id="confirm">Release</button>', { required: ['receivedBy'] });
     document.querySelector('#back').addEventListener('click', () => detail(request.id));
     document.querySelector('#confirm').addEventListener('click', async () => {
       const body = { dateReleased: document.querySelector('#dateReleased').value, receivedBy: document.querySelector('#receivedBy').value.trim(), remarks: document.querySelector('#remarks').value.trim() };
+      if (signs) Object.assign(body, { signedBy: document.querySelector('#signedBy').value, dateSigned: document.querySelector('#dateSigned').value });
       try {
         const updated = await api(`/checks/${checkId}/release`, body);
         toast(`${updated.number}: ${updated.statusLabel}.`);
@@ -583,11 +615,11 @@ export function createRequestsView(ctx) {
       fields: [],
     }),
     release: (request, replaced, mode) => ({
-      title: replaced ? `Replace payment ${replaced.number}` : mode === 'issued' ? 'Check issued' : mode === 'disbursed' ? 'Disbursed' : 'Add check / payment',
+      title: replaced ? `Replace payment ${replaced.number}` : mode === 'issued' ? 'Check issued' : mode === 'partial' ? 'Partially disbursed' : mode === 'full' ? 'Fully disbursed' : 'Add check / payment',
       note: `${replaced ? `Replacement for cancelled payment ${replaced.number} (${replaced.method} ${replaced.checkNumber || ''}, ${money(replaced.amount)}). ` : ''}One check or transfer under ${request.number}. A request may be paid by several, post-dated ones included. ${money(request.paymentSummary?.available ?? request.total)} can still be paid against the approved ${money(request.total)}. A check is normally recorded as "Prepared only", then marked signed once an authorized signatory (${boot().signatories.join(" or ")}) has signed it, then released when it is handed over.${request.currency !== 'PHP' ? ` Amounts are in ${request.currency}.` : ''}`,
-      fields: [['stage', 'Stage', 'select', STAGES.map(s => s.label), mode === 'disbursed' ? STAGES[2].label : STAGES[0].label],
+      fields: [['stage', 'Stage', 'select', STAGES.map(s => s.label), ['partial', 'full'].includes(mode) ? STAGES[2].label : STAGES[0].label],
         ['method', 'Payment method', 'select', boot().paymentMethods, request.paymentMethod], ['bank', 'Bank', 'text', null, request.payeeBank], ['checkNumber', 'Check number', 'text'],
-        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, replaced?.amount ?? request.paymentSummary?.available ?? request.total],
+        ['checkDate', 'Check date', 'date'], ['amount', `Amount (${request.currency})`, 'number', null, mode === 'partial' ? '' : replaced?.amount ?? request.paymentSummary?.available ?? request.total],
         ['payee', 'Payee', 'text', null, request.payee || request.requestedBy],
         ['datePrepared', 'Date prepared', 'date', null, today()],
         ['signedBy', 'Signed by (checks)', 'select', boot().signatories, request.finalApprover], ['dateSigned', 'Date signed', 'date', null, today()],

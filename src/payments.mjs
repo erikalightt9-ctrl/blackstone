@@ -115,13 +115,21 @@ export function releaseCheck(store, actor, checkId, input) {
   const value = releaseCheckSchema.parse(input);
   return store.transaction(() => {
     const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
-    const ready = check.method === 'Check' ? 'signed' : 'prepared';
-    if (check.method === 'Check' && check.status === 'prepared') throw new AppError(`Payment ${check.position} has not been signed yet. Record the signature first ("Mark signed").`, 409);
+    const signsNow = check.method === 'Check' && check.status === 'prepared';
+    if (signsNow && !value.signedBy) throw new AppError(`Payment ${check.position} has not been signed yet. Choose who signed it (${store.config().finalApprovers.join(' or ')}).`, 409);
+    const ready = check.method === 'Check' ? (signsNow ? 'prepared' : 'signed') : 'prepared';
     if (check.status !== ready) throw new AppError(`This check is already ${check.status}.`, 409);
     const row = paymentRequestRow(store, check.request_id);
+    if (signsNow) {
+      transition('payment', 'release', row.status);
+      guardSigner(store, value.signedBy);
+      store.run("UPDATE payment_releases SET status = 'signed', signed_by = ?, date_signed = ?, signed_recorded_by = ?, signed_recorded_at = ? WHERE id = ?",
+        value.signedBy, value.dateSigned, actor.fullName, new Date().toISOString(), checkId);
+    }
+    const signed = signsNow || check.status === 'signed';
     // A signed check already counts as released, so its request may be Fully Released by now;
     // handing it over only records who received it.
-    if (check.status !== 'signed') transition('payment', 'release', row.status);
+    if (!signed) transition('payment', 'release', row.status);
     else if (!['approved', 'partial', 'paid'].includes(row.status)) throw new AppError(`A ${row.status} request's check cannot be handed over.`, 409);
     guardTransfer(row, check.method);
     const at = new Date().toISOString();
@@ -130,7 +138,7 @@ export function releaseCheck(store, actor, checkId, input) {
     const status = settle(store, row, at);
     const released = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
     logCheck(store, actor, 'release', released, status,
-      `Payment ${check.position} released to ${value.receivedBy} on ${value.dateReleased} - ${describe(check)} for ${amountText(check.amount_cents)}`);
+      `Payment ${check.position} ${signsNow ? `signed by ${value.signedBy} on ${value.dateSigned} and ` : ''}released to ${value.receivedBy} on ${value.dateReleased} - ${describe(check)} for ${amountText(check.amount_cents)}`);
     return getRequest(store, actor, check.request_id);
   });
 }
