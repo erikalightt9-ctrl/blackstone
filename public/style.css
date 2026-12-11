@@ -692,3 +692,5 @@ button.ref-link:hover, button.ref-link:focus-visible { text-decoration: underlin
 .quick-menu button[disabled]:hover { background: none; }
 .quick-menu button.current { background: var(--card-2); }
 .quick-menu button.current strong { color: var(--brand); }
+/* An approved payment whose check is already on file. */
+.badge.issued { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-line); }

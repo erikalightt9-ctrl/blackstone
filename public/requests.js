@@ -201,7 +201,7 @@ export function createRequestsView(ctx) {
       <td>${esc((row.purpose || '').slice(0, 70))}${row.comments ? `<small class="has-comments">${row.comments} comment${row.comments === 1 ? '' : 's'} for your attention</small>` : ''}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
       ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}
         ${(row.pendingChecks || []).map(check => `<div>${esc(check.checkNumber || check.method)}</div>`).join('')}</td>` : ''}
-      <td><button type="button" class="badge-button" data-quick="${row.id}" title="Change the status of ${esc(row.number)}">${badge(row.status, row.statusLabel)}<span class="caret" aria-hidden="true">&#9662;</span></button>${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
+      <td><button type="button" class="badge-button" data-quick="${row.id}" title="Change the status of ${esc(row.number)}">${row.status === 'approved' && (row.pendingChecks || []).length ? badge('issued', 'Check Issued') : badge(row.status, row.statusLabel)}<span class="caret" aria-hidden="true">&#9662;</span></button>${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
         </td>
       <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
   </tbody></table>`;
