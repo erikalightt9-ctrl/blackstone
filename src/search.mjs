@@ -16,7 +16,9 @@ export function clauses(store, actor, query) {
   if (query.kind) { where.push('r.kind = ?'); params.push(query.kind); }
   if (query.currency) { where.push('r.currency = ?'); params.push(query.currency); }
   // Two filters by where a request's checks stand rather than by its own status.
-  if (query.status === 'check-issued') {
+  if (query.status === 'liquidation-review') {
+    where.push("EXISTS (SELECT 1 FROM liquidations lq WHERE lq.request_id = r.id AND lq.status = 'submitted')");
+  } else if (query.status === 'check-issued') {
     where.push("r.status IN ('approved', 'partial', 'paid') AND EXISTS (SELECT 1 FROM payment_releases pr WHERE pr.request_id = r.id AND pr.status = 'prepared')");
   } else if (query.status === 'check-released') {
     where.push("EXISTS (SELECT 1 FROM payment_releases pr WHERE pr.request_id = r.id AND pr.status = 'released')");
@@ -152,6 +154,9 @@ export function dashboard(store, actor) {
     },
     bank: bankSummary(store, actor),
     payables: payablesSummary(store, actor),
+    // Liquidations filed and waiting for a Releaser (never one's own), by module.
+    liquidationsToReview: ['admin', 'approver'].includes(actor.role) ? Object.fromEntries(['payment', 'petty_cash'].map(kind => [kind,
+      store.get("SELECT COUNT(*) AS n FROM liquidations lq JOIN requests r ON r.id = lq.request_id WHERE lq.status = 'submitted' AND r.kind = ? AND r.maker_id <> ?", kind, actor.id).n])) : null,
     categories: categoryBreakdown(store, sql, params),
   };
 }

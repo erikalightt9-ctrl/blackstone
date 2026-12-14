@@ -27,7 +27,7 @@ const shared = {
   // money has gone out - only the Administrator may, and the checks and the money are not
   // touched by it: each check is cancelled on its own, and money that comes back is recorded
   // as a refund or return.
-  cancel: { from: ['draft', 'submitted', 'approved', 'partial', 'paid', 'disbursed'], to: 'cancelled', roles: ['admin', 'approver'], adminOnlyFrom: ['approved', 'partial', 'paid', 'disbursed'] },
+  cancel: { from: ['draft', 'submitted', 'approved', 'partial', 'paid', 'disbursed'], to: 'cancelled', roles: ['admin', 'approver'], adminOnlyFrom: ['partial', 'paid', 'disbursed'] },
 };
 export const ACTIONS = {
   payment: {

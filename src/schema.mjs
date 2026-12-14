@@ -126,7 +126,13 @@ export const expenseSchema = z.object({
   amount: positivePeso,
   receipt: attachment('Attach the receipt for this expense'),
 }).strict();
-export const liquidationReviewSchema = z.object({ remarks: optionalText(2000) }).strict();
+// Submitting a liquidation carries the requester's liquidation report.
+export const liquidationSubmitSchema = z.object({ report: attachment('Attach the liquidation report') }).strict();
+// Verifying it: the Releaser confirms the original receipts were physically handed over.
+export const liquidationReviewSchema = z.object({
+  remarks: optionalText(2000),
+  originalsReceived: z.boolean().default(false).refine(v => v === true, 'Confirm that the original receipts were handed to you'),
+}).strict();
 export const liquidationReturnSchema = z.object({
   remarks: text(2000).refine(v => v.length >= 5, 'Say what needs correcting in at least five characters'),
 }).strict();

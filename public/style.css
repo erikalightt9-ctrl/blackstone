@@ -694,3 +694,9 @@ button.ref-link:hover, button.ref-link:focus-visible { text-decoration: underlin
 .quick-menu button.current strong { color: var(--brand); }
 /* An approved payment whose check is already on file. */
 .badge.issued { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-line); }
+
+/* Liquidation tally. */
+.ok-text { color: var(--green-text); }
+.stop-text { color: var(--red); }
+.check-field { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.check-field input { width: auto; }

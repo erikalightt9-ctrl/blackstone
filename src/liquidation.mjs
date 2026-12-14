@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expenseSchema, liquidationReviewSchema, liquidationReturnSchema } from './schema.mjs';
+import { expenseSchema, liquidationSubmitSchema, liquidationReviewSchema, liquidationReturnSchema } from './schema.mjs';
+import { mailSettings, send } from './mailer.mjs';
 import { AppError, permit, found } from './errors.mjs';
 import { toCentavos, toPeso } from './money.mjs';
 import { requestRow, getRequest, MAKER_ROLES } from './requests.mjs';
@@ -51,6 +52,11 @@ export function shapeLiquidation(store, row, actor) {
   const reviewer = actor && REVIEWER_ROLES.includes(actor.role) && !owner;
   return {
     status, statusLabel: LIQUIDATION_LABELS[status],
+    // What the review checks: approved vs released, and released vs expenses plus returns.
+    approved: toPeso(row.total_cents),
+    tallies: figures.remainingCents === 0,
+    report: saved?.report_id ? { id: saved.report_id, name: store.get('SELECT name FROM documents WHERE id = ?', saved.report_id)?.name || 'Liquidation report' } : null,
+    originals: saved?.originals_received_at ? { by: saved.originals_received_by, at: saved.originals_received_at } : null,
     released: toPeso(figures.releasedCents), spent: toPeso(figures.spentCents), unused: toPeso(figures.unusedCents),
     returned: toPeso(figures.returnedCents), remaining: toPeso(figures.remainingCents),
     expenses: store.all(`SELECT e.*, d.name AS receipt_name FROM liquidation_expenses e LEFT JOIN documents d ON d.id = e.receipt_id
@@ -123,18 +129,37 @@ export function removeExpense(store, actor, id, input = {}) {
   });
 }
 
-export function submitLiquidation(store, actor, id) {
+// The requester submits with the liquidation report attached. The Releasers are told a
+// liquidation is waiting for review: in their "needs attention" list, and by email when set up.
+export function submitLiquidation(store, actor, id, input = {}) {
+  const value = liquidationSubmitSchema.parse(input);
   return store.transaction(() => {
     const row = ownedRow(store, actor, id);
     requireStatus(store, row, EDITABLE, 'submitted');
     const { releasedCents, spentCents, unusedCents, returnedCents } = liquidationFigures(store, row);
-    setStatus(store, id, { status: 'submitted', submitted_by: actor.fullName, submitted_at: new Date().toISOString() });
+    if (!spentCents) throw new AppError('Add at least one expense with its receipt before submitting.', 409);
+    const at = new Date().toISOString();
+    const report = saveAttachment(store, actor, id, value.report, at);
+    setStatus(store, id, { status: 'submitted', submitted_by: actor.fullName, submitted_at: at, report_id: report.id });
     store.log(actor, 'liquidation-submit', 'request', id, {
       status: row.status,
-      detail: `Liquidation submitted: released ${pesos(releasedCents)}, expenses ${pesos(spentCents)}, unused ${pesos(unusedCents)}, returned so far ${pesos(returnedCents)}`,
+      detail: `Liquidation submitted with report ${value.report.name}: released ${pesos(releasedCents)}, expenses ${pesos(spentCents)}, unused ${pesos(unusedCents)}, returned so far ${pesos(returnedCents)}`,
     });
+    notifyReviewers(store, row, actor);
     return getRequest(store, actor, id);
   });
+}
+
+function notifyReviewers(store, row, actor) {
+  if (!mailSettings().configured) return;
+  const to = store.all("SELECT email FROM users WHERE role IN ('approver', 'admin') AND disabled = 0 AND email <> '' AND id <> ?", actor.id).map(user => user.email);
+  if (!to.length) return;
+  const { companyName } = store.config();
+  send({
+    to: to.join(', '),
+    subject: `${companyName} - liquidation filed for review: ${row.number}`,
+    text: `${actor.fullName} has submitted the liquidation for ${row.number} (${row.purpose}).\n\nOpen it in Financial Monitoring to check the report and receipts against the approved request and the money released. The original receipts must also be handed to you before you verify it.`,
+  }).catch(error => console.error(`Could not send the liquidation notice for ${row.number}: ${error.message}`));
 }
 
 function reviewedRow(store, actor, id) {
@@ -153,10 +178,11 @@ export function verifyLiquidation(store, actor, id, input = {}) {
     const { remainingCents, spentCents, returnedCents } = liquidationFigures(store, row);
     if (remainingCents > 0) throw new AppError(`${pesos(remainingCents)} is still not accounted for. Record the return of the unused money first, or send the liquidation back.`, 409);
     if (remainingCents < 0) throw new AppError(`The expenses and returns come to ${pesos(-remainingCents)} more than was released. Send the liquidation back to be corrected.`, 409);
-    setStatus(store, id, { status: 'liquidated', reviewed_by: actor.fullName, reviewed_at: new Date().toISOString(), review_remarks: value.remarks });
+    const at = new Date().toISOString();
+    setStatus(store, id, { status: 'liquidated', reviewed_by: actor.fullName, reviewed_at: at, review_remarks: value.remarks, originals_received_by: actor.fullName, originals_received_at: at });
     store.log(actor, 'liquidation-verify', 'request', id, {
       status: row.status,
-      detail: `Liquidation verified: expenses ${pesos(spentCents)}, returned ${pesos(returnedCents)}${value.remarks ? ` - ${value.remarks}` : ''}`,
+      detail: `Liquidation verified, original receipts received: expenses ${pesos(spentCents)}, returned ${pesos(returnedCents)}${value.remarks ? ` - ${value.remarks}` : ''}`,
     });
     return getRequest(store, actor, id);
   });

@@ -35,10 +35,10 @@ test('the intermediate review and queue steps are gone', () => {
   assert.deepEqual(STATUSES, ['draft', 'submitted', 'approved', 'partial', 'paid', 'disbursed', 'rejected', 'cancelled']);
 });
 
-test('cancellation is reachable from every live status, by the Administrator alone after approval', () => {
+test('cancellation is reachable from every live status, by the Administrator alone once money is out', () => {
   for (const status of ['draft', 'submitted', 'approved', 'partial', 'paid', 'disbursed']) assert.equal(transition('payment', 'cancel', status), 'cancelled', status);
-  for (const status of ['draft', 'submitted']) assert.ok(availableActions('payment', status, 'approver').includes('cancel'), status);
-  for (const status of ['approved', 'partial', 'paid']) {
+  for (const status of ['draft', 'submitted', 'approved']) assert.ok(availableActions('payment', status, 'approver').includes('cancel'), status);
+  for (const status of ['partial', 'paid']) {
     assert.ok(!availableActions('payment', status, 'approver').includes('cancel'), status);
     assert.ok(availableActions('payment', status, 'admin').includes('cancel'), status);
   }
@@ -60,9 +60,9 @@ test('the maker submits and the approver does everything after that', () => {
   assert.deepEqual(availableActions('payment', 'submitted', 'approver').sort(), ['cancel', 'verify-bank'], 'a releaser waits for the Approver');
   assert.deepEqual(availableActions('payment', 'submitted', 'admin').sort(), ['cancel', 'verify-bank'], 'so does the administrator');
   assert.deepEqual(availableActions('payment', 'submitted', 'signatory').sort(), ['approve', 'reject']);
-  assert.deepEqual(availableActions('payment', 'approved', 'approver').sort(), ['release', 'verify-bank']);
+  assert.deepEqual(availableActions('payment', 'approved', 'approver').sort(), ['cancel', 'release', 'verify-bank']);
   assert.deepEqual(availableActions('payment', 'approved', 'admin').sort(), ['cancel', 'release', 'verify-bank']);
-  assert.deepEqual(availableActions('petty_cash', 'approved', 'approver').sort(), ['disburse']);
+  assert.deepEqual(availableActions('petty_cash', 'approved', 'approver').sort(), ['cancel', 'disburse']);
   assert.deepEqual(availableActions('petty_cash', 'disbursed', 'approver').sort(), ['return']);
   assert.deepEqual(availableActions('payment', 'paid', 'viewer'), []);
   assert.deepEqual(availableActions('payment', 'draft', 'viewer'), []);

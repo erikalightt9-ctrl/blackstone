@@ -17,7 +17,7 @@ const NUMBER_FORMAT = { payment: 'paymentNumberFormat', petty_cash: 'pettyCashNu
 
 // Makers see the requests they prepared. Approvers, viewers and administrators
 // see every request, because approval and payment are their work.
-export const seesAllRequests = actor => ['admin', 'approver', 'signatory', 'viewer'].includes(actor.role);
+export const seesAllRequests = actor => ['admin', 'approver', 'signatory', 'encoder', 'viewer'].includes(actor.role);
 function assertVisible(actor, row) {
   if (!seesAllRequests(actor) && row.maker_id !== actor.id) throw new AppError('Request not found.', 404);
   return row;
@@ -301,7 +301,7 @@ export function cancelRequest(store, actor, id, input) {
     permit(actor, ['admin', 'approver']);
     const status = transition(row.kind, 'cancel', row.status);
     if (ACTIONS[row.kind].cancel.adminOnlyFrom.includes(row.status) && actor.role !== 'admin') {
-      throw new AppError('Once a request is approved, only the Administrator can cancel it.', 403);
+      throw new AppError('Once money has been released on a request, only the Administrator can cancel it.', 403);
     }
     const at = new Date().toISOString();
     store.run('UPDATE requests SET status = ?, previous_status = ?, cancelled_by = ?, cancelled_at = ?, cancel_reason = ?, updated_at = ? WHERE id = ?',

@@ -15,7 +15,7 @@ import { listCategories, createCategory, updateCategory } from './categories.mjs
 import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest, getRequest, addComment, verifyBankDetails, requestCurrencies } from './requests.mjs';
 import { releasePayment, releaseCheck, cancelCheck, recordRefund, signCheck } from './payments.mjs';
 import { addExpense, removeExpense, submitLiquidation, verifyLiquidation, returnLiquidation } from './liquidation.mjs';
-import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, periodSummary, createReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
+import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, periodSummary, createReplenishment, addReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
 import { listRequests, dashboard } from './search.mjs';
 import { runReport, toCsv, reportsFor } from './reports.mjs';
 import { uploadDocument, getDocument, disposition } from './documents.mjs';
@@ -87,7 +87,7 @@ const REQUEST_ACTIONS = {
   refund: (store, actor, id, body) => recordRefund(store, actor, id, body),
   expense: (store, actor, id, body) => addExpense(store, actor, id, body),
   'remove-expense': (store, actor, id, body) => removeExpense(store, actor, id, body),
-  'submit-liquidation': (store, actor, id) => submitLiquidation(store, actor, id),
+  'submit-liquidation': (store, actor, id, body) => submitLiquidation(store, actor, id, body),
   'verify-liquidation': (store, actor, id, body) => verifyLiquidation(store, actor, id, body),
   'return-liquidation': (store, actor, id, body) => returnLiquidation(store, actor, id, body),
   disburse: (store, actor, id, body) => disburse(store, actor, id, body),
@@ -285,7 +285,7 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
         if (req.method === 'POST' && !segment) { send(200, updateRequest(store, actor, id, await readBody(req))); return; }
         if (req.method === 'POST' && segment === 'documents') { send(201, attachments.added('documents', uploadDocument(store, actor, id, await readBody(req, 9_800_000)))); return; }
         if (req.method === 'POST' && segment === 'comment') { send(201, addComment(store, actor, id, await readBody(req))); return; }
-        if (req.method === 'POST' && REQUEST_ACTIONS[segment]) { send(200, REQUEST_ACTIONS[segment](store, actor, id, await readBody(req, ['refund', 'expense'].includes(segment) ? 9_800_000 : undefined))); return; }
+        if (req.method === 'POST' && REQUEST_ACTIONS[segment]) { send(200, REQUEST_ACTIONS[segment](store, actor, id, await readBody(req, ['refund', 'expense', 'submit-liquidation'].includes(segment) ? 9_800_000 : undefined))); return; }
       }
       // One check or transfer under a Payment Request.
       const checkRoute = pathname.match(/^\/api\/checks\/([0-9a-f-]{36})\/(release|cancel|sign)$/);
@@ -326,6 +326,7 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
       }
       if (pathname === '/api/petty-cash/open' && req.method === 'POST') { send(201, setOpeningBalance(store, actor, await readBody(req))); return; }
       if (pathname === '/api/petty-cash/adjust' && req.method === 'POST') { send(201, recordAdjustment(store, actor, await readBody(req))); return; }
+      if (pathname === '/api/replenishments/add' && req.method === 'POST') { send(201, addReplenishment(store, actor, await readBody(req))); return; }
       if (pathname === '/api/replenishments') {
         if (req.method === 'GET') { send(200, listReplenishments(store)); return; }
         if (req.method === 'POST') { send(201, createReplenishment(store, actor, await readBody(req))); return; }

@@ -73,7 +73,7 @@ test('a replacement check links to the cancelled one and the same request', () =
   store.close();
 });
 
-test('after approval only the Administrator can cancel a request, and released checks stay as they are', () => {
+test('once money is out only the Administrator can cancel a request, and released checks stay as they are', () => {
   const store = newStore();
   const request = approved(store);
   releasePayment(store, actors.releaser, request.id, check());

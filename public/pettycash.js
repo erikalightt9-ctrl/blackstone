@@ -24,6 +24,7 @@ export function createPettyCashView(ctx) {
         <p class="muted">Every movement is a permanent ledger entry carrying its own running balance.</p></div>
       <div class="actions">
         ${!opened && can('admin') ? '<button class="primary" id="open-fund">Open the fund</button>' : ''}
+        ${opened && can('admin', 'approver') ? '<button class="primary" id="add-replenishment">+ Add replenishment</button>' : ''}
         ${can('admin', 'approver', 'maker') ? '<button id="new-replenishment">Request replenishment</button>' : ''}
         ${can('admin') && opened ? '<button id="adjust">Record adjustment</button>' : ''}
       </div></div>
@@ -69,6 +70,7 @@ export function createPettyCashView(ctx) {
 
     host.querySelector('#open-fund')?.addEventListener('click', openFund);
     host.querySelector('#new-replenishment')?.addEventListener('click', replenishmentDialog);
+    host.querySelector('#add-replenishment')?.addEventListener('click', () => addReplenishmentDialog(() => render(host)));
     host.querySelector('#adjust')?.addEventListener('click', adjustDialog);
     host.querySelector('#apply').addEventListener('click', () => {
       for (const key of Object.keys(filters)) filters[key] = host.querySelector(`#f-${key}`).value;
@@ -131,6 +133,27 @@ export function createPettyCashView(ctx) {
     'This records the opening balance as the first ledger entry. It can only be done once; afterwards the fund grows only through approved replenishments.',
     [['entryDate', 'Date', 'date', today()], ['amount', 'Opening balance', 'number', 0], ['remarks', 'Remarks', 'textarea']],
     async body => { await api('/petty-cash/open', body); toast('Petty cash fund opened.'); }, 'Open fund');
+
+  // Adds cash to the fund in one step: numbered, approved and funded together.
+  function addReplenishmentDialog(after) {
+    openDialog('Add replenishment', `<div class="notice">The amount is added to the petty cash fund straight away and recorded in the ledger.</div>
+      <div class="form-grid"><label class="field">Date<input id="rp-date" type="date" value="${today()}"></label>
+      <label class="field">Amount<input id="rp-amount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+      <label class="field full">Source<input id="rp-source" placeholder="e.g. Check no. or bank withdrawal"></label>
+      <label class="field full">Remarks<textarea id="rp-remarks"></textarea></label></div>`,
+    '<button id="rp-cancel">Cancel</button><button class="primary" id="rp-save">Add to fund</button>', { required: ['rp-date', 'rp-amount'] });
+    document.querySelector('#rp-cancel').addEventListener('click', closeDialog);
+    document.querySelector('#rp-save').addEventListener('click', async () => {
+      const body = { entryDate: document.querySelector('#rp-date').value, amount: Number(document.querySelector('#rp-amount').value), source: document.querySelector('#rp-source').value.trim(), remarks: document.querySelector('#rp-remarks').value.trim() };
+      try {
+        const added = await api('/replenishments/add', body);
+        closeDialog();
+        toast(`${added.number}: ${money(body.amount)} added to the petty cash fund.`);
+        await refresh({ silent: true });
+        await after();
+      } catch (error) { fail(error); }
+    });
+  }
 
   const replenishmentDialog = () => simpleDialog('Request a replenishment',
     'The fund increases only when the funding is recorded after approval.',

@@ -48,7 +48,7 @@ export function createRequestsView(ctx) {
     const card = boot().dashboard[kind === 'payment' ? 'payment' : 'pettyCash'];
     host.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(KIND[kind].eyebrow)}</div><h1>${esc(KIND[kind].title)}</h1>
         <p class="muted">${data.total} shown &middot; ${money(data.amount)}${otherCurrencies(data.foreign)} total</p></div>
-      <div class="actions">${canCreate() ? `<button class="primary" id="new">New ${kind === 'payment' ? 'payment request' : 'petty cash request'}</button>` : ''}</div></div>
+      <div class="actions">${kind === 'petty_cash' && canReplenish() ? '<button id="add-replenishment">+ Add replenishment</button>' : ''}${canCreate() ? `<button class="primary" id="new">New ${kind === 'payment' ? 'payment request' : 'petty cash request'}</button>` : ''}</div></div>
       ${statusTiles(card)}
       <section class="panel">
         <div class="toolbar">
@@ -64,6 +64,7 @@ export function createRequestsView(ctx) {
         <div class="module-foot"><span>${esc(card.total)} on file in this module</span><span>Approved figures are permanently locked.</span></div>
       </section>`;
     host.querySelector('#new')?.addEventListener('click', () => form(null));
+    host.querySelector('#add-replenishment')?.addEventListener('click', () => addReplenishmentDialog(() => render(host, kind)));
     host.querySelectorAll('[data-filter]').forEach(button => button.addEventListener('click', () => {
       filters = { text: '', status: button.dataset.filter, from: '', to: '', categoryId: '' };
       render(host, kind);
@@ -174,7 +175,7 @@ export function createRequestsView(ctx) {
     const name = check => check.method === 'Check' && check.checkNumber ? `Check ${check.checkNumber}` : `Payment ${check.number}`;
     if (which === 'cancel') {
       if (request.status === 'cancelled') { toast(`${request.number} is already cancelled.`); return; }
-      if (!actions.includes('cancel')) { toast('Only the Administrator can cancel a request once it is approved.', true); return; }
+      if (!actions.includes('cancel')) { toast('Once money has been released, only the Administrator can cancel the request.', true); return; }
       act(request, 'cancel');
       return;
     }
@@ -192,18 +193,18 @@ export function createRequestsView(ctx) {
   }
 
   const table = rows => `<table><thead><tr><th>Reference</th><th>Date</th><th>Requested by</th><th>Payee</th><th>Purpose</th>
-      ${kind === 'payment' ? '<th>Check</th>' : ''}<th>Status</th><th class="right">Amount</th></tr></thead><tbody>
+      ${kind === 'payment' ? '<th>Check</th>' : ''}<th class="right">Amount</th><th>Status</th></tr></thead><tbody>
     ${rows.map(row => `<tr>
       <td><button type="button" class="ref ref-link" data-id="${row.id}" title="Open ${esc(row.number)}">${esc(row.number)}</button></td>
       <td>${esc(row.dateRequested)}</td>
       <td>${esc(row.requestedBy)}</td>
       <td>${esc(row.payee || row.requestedBy)}</td>
-      <td>${esc((row.purpose || '').slice(0, 70))}${row.comments ? `<small class="has-comments">${row.comments} comment${row.comments === 1 ? '' : 's'} for your attention</small>` : ''}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
+      <td>${esc((row.purpose || '').slice(0, 70))}${row.cancelled ? `<small>Cancelled: ${esc(row.cancelReason)}</small>` : ''}</td>
       ${kind === 'payment' ? `<td>${esc(row.checkNumber || '')}${row.dateReleased ? `<small>Released ${esc(row.dateReleased)}</small>` : ''}
         ${(row.pendingChecks || []).map(check => `<div>${esc(check.checkNumber || check.method)}</div>`).join('')}</td>` : ''}
+      <td class="right">${amount(row.total, row.currency)}</td>
       <td><button type="button" class="badge-button" data-quick="${row.id}" title="Change the status of ${esc(row.number)}">${row.status === 'approved' && (row.pendingChecks || []).length ? badge('issued', 'Check Issued') : badge(row.status, row.statusLabel)}<span class="caret" aria-hidden="true">&#9662;</span></button>${row.liquidation ? `<small>${esc(row.liquidation)}</small>` : ''}
-        </td>
-      <td class="right">${amount(row.total, row.currency)}</td></tr>`).join('')}
+        </td></tr>`).join('')}
   </tbody></table>`;
 
   // ------------------------------------------------------------- create / edit
@@ -563,6 +564,28 @@ export function createRequestsView(ctx) {
         await refresh({ silent: true });
         await render(host, kind);
         detail(request.id);
+      } catch (error) { fail(error); }
+    });
+  }
+
+  const canReplenish = () => ['admin', 'approver'].includes(auth().user.role);
+  // Adds cash to the fund in one step: numbered, approved and funded together.
+  function addReplenishmentDialog(after) {
+    openDialog('Add replenishment', `<div class="notice">The amount is added to the petty cash fund straight away and recorded in the ledger.</div>
+      <div class="form-grid"><label class="field">Date<input id="rp-date" type="date" value="${today()}"></label>
+      <label class="field">Amount<input id="rp-amount" type="number" min="0.01" step="0.01" inputmode="decimal"></label>
+      <label class="field full">Source<input id="rp-source" placeholder="e.g. Check no. or bank withdrawal"></label>
+      <label class="field full">Remarks<textarea id="rp-remarks"></textarea></label></div>`,
+    '<button id="rp-cancel">Cancel</button><button class="primary" id="rp-save">Add to fund</button>', { required: ['rp-date', 'rp-amount'] });
+    document.querySelector('#rp-cancel').addEventListener('click', closeDialog);
+    document.querySelector('#rp-save').addEventListener('click', async () => {
+      const body = { entryDate: document.querySelector('#rp-date').value, amount: Number(document.querySelector('#rp-amount').value), source: document.querySelector('#rp-source').value.trim(), remarks: document.querySelector('#rp-remarks').value.trim() };
+      try {
+        const added = await api('/replenishments/add', body);
+        closeDialog();
+        toast(`${added.number}: ${money(body.amount)} added to the petty cash fund.`);
+        await refresh({ silent: true });
+        await after();
       } catch (error) { fail(error); }
     });
   }

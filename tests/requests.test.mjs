@@ -170,18 +170,15 @@ test('cancellation preserves the record, its reason and its previous status', ()
   store.close();
 });
 
-test('once approved, only the Administrator can cancel a request', () => {
+test('a Releaser may cancel an approved request; once money is out only the Administrator may', () => {
   const store = newStore();
   const request = draftPayment(store);
   submitRequest(store, actors.maker, request.id);
   decideRequest(store, actors.signatory, request.id, 'approve', {});
-  for (const actor of [actors.approver, actors.releaser]) {
-    assert.throws(() => cancelRequest(store, actor, request.id, { reason: 'Supplier withdrew the quotation' }), /only the Administrator/);
-    assert.ok(!getRequest(store, actor, request.id).actions.includes('cancel'), 'and is not offered the button');
-  }
-  const cancelled = cancelRequest(store, actors.admin, request.id, { reason: 'Supplier withdrew the quotation' });
+  assert.ok(getRequest(store, actors.releaser, request.id).actions.includes('cancel'), 'the Releaser is offered Cancel');
+  const cancelled = cancelRequest(store, actors.releaser, request.id, { reason: 'Supplier withdrew the quotation' });
   assert.equal(cancelled.previousStatus, 'approved');
-  assert.equal(cancelled.cancelledBy, actors.admin.fullName);
+  assert.equal(cancelled.cancelledBy, actors.releaser.fullName);
   store.close();
 });
 

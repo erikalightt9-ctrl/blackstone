@@ -187,6 +187,27 @@ export function decideReplenishment(store, actor, id, approve, remarks = '') {
   });
 }
 
+// Adding a replenishment in one step: a Releaser who has the cash in hand records the amount,
+// and it is numbered, approved and funded together, so the balance rises at once. The
+// three-step request, approve and fund route stays for replenishments that need asking for.
+export function addReplenishment(store, actor, input) {
+  permit(actor, ['admin', 'approver']);
+  const value = replenishmentSchema.parse(input);
+  return store.transaction(() => {
+    const { number } = nextNumber(store, store.config().replenishmentNumberFormat, value.entryDate);
+    const id = randomUUID(), at = new Date().toISOString();
+    store.run('INSERT INTO replenishments(id, number, status, amount_cents, source, remarks, requested_by, requested_at, approved_by, approved_at, funded_by, funded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, number, 'funded', toCentavos(value.amount), value.source, value.remarks, actor.fullName, at, actor.fullName, at, actor.fullName, at);
+    const entry = appendEntry(store, {
+      entryDate: value.entryDate, reference: number, type: 'replenishment',
+      description: `Replenishment${value.source ? ` from ${value.source}` : ''}${value.remarks ? ` - ${value.remarks}` : ''}`.slice(0, 400),
+      inCents: toCentavos(value.amount), actor, replenishmentId: id,
+    });
+    store.log(actor, 'fund', 'replenishment', id, { status: 'funded', detail: `Replenishment ${number} of ${value.amount.toFixed(2)} added to the fund on ${value.entryDate}. Fund balance ${toPeso(entry.balanceCents).toFixed(2)}` });
+    return getReplenishment(store, id);
+  });
+}
+
 // Recording the funding is what increases the available balance.
 export function fundReplenishment(store, actor, id, input) {
   permit(actor, RELEASER_ROLES);

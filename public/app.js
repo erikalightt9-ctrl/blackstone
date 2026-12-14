@@ -257,6 +257,11 @@ const fundTitle = fund => fund.committed ? `Cash on hand ${money(fund.onHand)}, 
 function attention() {
   const { payment, pettyCash, payables } = boot.dashboard;
   const items = [];
+  const toReview = boot.dashboard.liquidationsToReview;
+  for (const [kind, page] of [['payment', 'payment'], ['petty_cash', 'petty_cash']]) {
+    const count = toReview?.[kind];
+    if (count) items.push({ icon: 'pen', title: `${count} liquidation${count === 1 ? '' : 's'} filed for review`, note: `${kind === 'payment' ? 'Payment' : 'Petty cash'} - check the report and receipts`, amount: null, go: [page, { status: 'liquidation-review' }] });
+  }
   if (payables?.overdue.length) items.push({ tone: 'warn', icon: 'alert', title: `${payables.overdue.length} overdue bill${payables.overdue.length === 1 ? '' : 's'}`, note: 'Past their due date', amount: payables.overdueAmount, go: ['payables', { status: 'overdue' }] });
   if (payables?.dueSoon.length) items.push({ icon: 'clock', title: `${payables.dueSoon.length} bill${payables.dueSoon.length === 1 ? '' : 's'} due soon`, note: `Within ${payables.dueSoonDays} days`, amount: payables.dueSoonAmount, go: ['payables', { status: 'open' }] });
   if (payment.forApproval) items.push({ icon: 'pen', title: `${payment.forApproval} payment request${payment.forApproval === 1 ? '' : 's'} for approval`, note: 'Submitted, awaiting signature', amount: payment.forApprovalAmount, go: ['payment', { status: 'submitted' }] });
@@ -304,7 +309,7 @@ function renderTopbar() {
         : boot.dashboard.pettyCash.seesBalance ? `<div class="balance-pill" title="${esc(fundTitle(boot.dashboard.pettyCash))}"><span>Petty cash available</span><strong>${money(boot.dashboard.pettyCash.balance)}</strong></div>` : ''}
       <div class="pop-wrap"><button class="icon-btn" id="bell" aria-label="${urgent} item${urgent === 1 ? '' : 's'} need attention" aria-haspopup="true">${icon('bell')}${urgent ? `<span class="dot-count">${urgent}</span>` : ''}</button>
         <div class="popover wide hidden" id="bell-menu"><div class="pop-head">Needs attention</div>
-          ${alerts.length ? alerts.map((alert, index) => `<button class="pop-item ${alert.tone || ''}" data-alert="${index}">${icon(alert.icon)}<span>${esc(alert.title)}<small>${esc(alert.note)}</small></span><span class="pop-amount">${money(alert.amount)}</span></button>`).join('')
+          ${alerts.length ? alerts.map((alert, index) => `<button class="pop-item ${alert.tone || ''}" data-alert="${index}">${icon(alert.icon)}<span>${esc(alert.title)}<small>${esc(alert.note)}</small></span>${alert.amount == null ? '' : `<span class="pop-amount">${money(alert.amount)}</span>`}</button>`).join('')
             : '<div class="pop-empty">You are all caught up. Nothing is overdue or waiting.</div>'}</div></div>
       <div class="pop-wrap"><button class="user-chip" id="profile" aria-haspopup="true"><span class="avatar">${esc(initials)}</span>
           <span class="user-meta"><strong>${esc(auth.user.fullName)}</strong><span>${esc(role)}</span></span></button>

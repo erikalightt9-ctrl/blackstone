@@ -49,7 +49,7 @@ export const DEFAULT_CATEGORIES = [
   ['UTILITIES', 'Utilities'],
 ];
 
-export const ROLES = ['admin', 'maker', 'requester', 'signatory', 'approver', 'viewer'];
+export const ROLES = ['admin', 'maker', 'requester', 'signatory', 'approver', 'encoder', 'viewer'];
 // The final approvers - Demry Cheng and Vicente Cheng by default - sign the printed form and
 // need no account here. Only an "Approver" approves or rejects a request in the system; a
 // "Releaser" then releases the payment or disburses the cash.
@@ -57,7 +57,12 @@ export const ROLES = ['admin', 'maker', 'requester', 'signatory', 'approver', 'v
 // The stored id of a Releaser is 'approver', from before the two were separate. The "Approver"
 // role is therefore 'signatory': it approves or rejects requests in the system and never moves
 // money, so it is absent from the release, fund, bank and payables roles.
-export const ROLE_LABELS = { admin: 'Administrator / Releaser', maker: 'Maker', requester: 'Requester', signatory: 'Approver', approver: 'Releaser', viewer: 'Viewer' };
+export const ROLE_LABELS = { admin: 'Administrator / Releaser', maker: 'Maker', requester: 'Requester', signatory: 'Approver', approver: 'Releaser', encoder: 'Encoder', viewer: 'Viewer' };
+// An Encoder encodes bank records, sees the petty cash balance (the figure only, not the fund
+// records), and reads every request with its liquidation, report and receipts to check that
+// they tally with what was released. Reading only: an Encoder never files, approves,
+// releases, verifies or cancels anything.
+export const ENCODER_ROLE = 'encoder';
 // Only the Approver decides a request. The Administrator and the Releaser wait for that
 // approval before they can release or disburse. After approval only the Administrator may cancel.
 export const DECIDER_ROLES = ['signatory'];
@@ -82,8 +87,8 @@ export const PETTY_CASH_FUND_ROLES = ['admin', 'approver', 'viewer'];
 // Who sees the petty cash balance figure: everyone with the fund, and any other account an
 // administrator has ticked "Can see the petty cash balance" for. The tick shows the balance
 // only - never the ledger, the replenishments or the fund screen.
-export const seesFundBalance = actor => PETTY_CASH_FUND_ROLES.includes(actor.role) || actor.seesFundBalance === true;
-export const BANK_RECORD_ROLES = ['admin', 'approver', 'maker'];
+export const seesFundBalance = actor => PETTY_CASH_FUND_ROLES.includes(actor.role) || actor.role === 'encoder' || actor.seesFundBalance === true;
+export const BANK_RECORD_ROLES = ['admin', 'approver', 'maker', 'encoder'];
 // Who may open a bank or a bank account, rename one, or take one out of use. Makers encode
 // against the accounts but do not decide which accounts the company has.
 export const BANK_ADMIN_ROLES = ['admin', 'approver'];

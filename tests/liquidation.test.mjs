@@ -7,6 +7,8 @@ import { releasePayment, recordRefund } from '../src/payments.mjs';
 import { addExpense, removeExpense, submitLiquidation, verifyLiquidation, returnLiquidation } from '../src/liquidation.mjs';
 
 const receipt = (name = 'receipt.jpg') => ({ name, mime: 'image/jpeg', content: Buffer.from('jpeg receipt').toString('base64') });
+const report = { name: 'liquidation-report.pdf', mime: 'application/pdf', content: Buffer.from('%PDF-1.4 report').toString('base64') };
+const ok = { originalsReceived: true };
 const expense = (amount, description = 'Taxi fare') => ({ expenseDate: '2026-09-21', description, amount, receipt: receipt() });
 
 // A petty cash request of 3,500.00, disbursed from a 50,000.00 fund.
@@ -45,16 +47,16 @@ test('the requester records expenses with receipts, and the releaser verifies on
   assert.ok(view.documents.some(d => d.id === view.liquidation.expenses[0].receiptId), 'each receipt is kept with the request');
   assert.throws(() => addExpense(store, actors.maker, request.id, expense(600)), /cannot come to more than the 3500\.00 released/);
 
-  submitLiquidation(store, actors.maker, request.id);
+  submitLiquidation(store, actors.maker, request.id, { report });
   assert.throws(() => addExpense(store, actors.maker, request.id, expense(10)), /Liquidation Submitted; it cannot be changed/);
-  assert.throws(() => verifyLiquidation(store, actors.releaser, request.id, {}), /500\.00 is still not accounted for/);
+  assert.throws(() => verifyLiquidation(store, actors.releaser, request.id, ok), /500\.00 is still not accounted for/);
 
   recordReturn(store, actors.releaser, request.id, { entryDate: '2026-09-23', amount: 500, reason: 'Unused cash', receivedBy: 'Dina Releaser' });
   assert.equal(balance(store), 47000, 'the fund grows only when the return is recorded');
-  const done = verifyLiquidation(store, actors.releaser, request.id, { remarks: 'Receipts complete' });
+  const done = verifyLiquidation(store, actors.releaser, request.id, { remarks: 'Receipts complete', ...ok });
   assert.deepEqual([done.liquidation.status, done.liquidation.statusLabel, done.liquidation.remaining], ['liquidated', 'Liquidated', 0]);
   assert.equal(done.liquidation.reviewed.by, actors.releaser.fullName);
-  assert.match(done.history.at(-1).detail, /Liquidation verified: expenses 3000\.00, returned 500\.00 - Receipts complete/);
+  assert.match(done.history.at(-1).detail, /Liquidation verified, original receipts received: expenses 3000\.00, returned 500\.00 - Receipts complete/);
   assert.ok(done.history.some(h => /received by Dina Releaser/.test(h.detail)));
   assert.ok(!done.actions.includes('return'), 'the figures are closed');
   assert.throws(() => recordReturn(store, actors.releaser, request.id, { entryDate: '2026-09-24', amount: 1, reason: 'More' }), /liquidated/);
@@ -65,7 +67,7 @@ test('the releaser can send a liquidation back with remarks, and the requester c
   const store = newStore();
   const request = disbursed(store);
   const wrong = addExpense(store, actors.maker, request.id, expense(3500, 'Typo amount'));
-  submitLiquidation(store, actors.maker, request.id);
+  submitLiquidation(store, actors.maker, request.id, { report });
   assert.throws(() => returnLiquidation(store, actors.releaser, request.id, { remarks: 'no' }), /at least five characters/);
   const back = returnLiquidation(store, actors.releaser, request.id, { remarks: 'Receipt shows 3,000 only' });
   assert.equal(back.liquidation.statusLabel, 'Returned for correction');
@@ -78,8 +80,8 @@ test('the releaser can send a liquidation back with remarks, and the requester c
   assert.throws(() => store.run('UPDATE liquidation_expenses SET amount_cents = 1'), /cannot be edited/);
   addExpense(store, actors.maker, request.id, expense(3000, 'Courier'));
   recordReturn(store, actors.releaser, request.id, { entryDate: '2026-09-23', amount: 500, reason: 'Unused cash' });
-  submitLiquidation(store, actors.maker, request.id);
-  assert.equal(verifyLiquidation(store, actors.releaser, request.id, {}).liquidation.status, 'liquidated');
+  submitLiquidation(store, actors.maker, request.id, { report });
+  assert.equal(verifyLiquidation(store, actors.releaser, request.id, ok).liquidation.status, 'liquidated');
   store.close();
 });
 
@@ -91,10 +93,10 @@ test('only the requester liquidates, and only another releaser verifies', () => 
   }
   assert.throws(() => addExpense(store, actors.maker, request.id, { ...expense(100), receipt: undefined }), /Attach the receipt/);
   addExpense(store, actors.maker, request.id, expense(3500));
-  assert.throws(() => verifyLiquidation(store, actors.releaser, request.id, {}), /Liquidation is For Liquidation|For Liquidation; it cannot be reviewed/);
-  submitLiquidation(store, actors.maker, request.id);
+  assert.throws(() => verifyLiquidation(store, actors.releaser, request.id, ok), /Liquidation is For Liquidation|For Liquidation; it cannot be reviewed/);
+  submitLiquidation(store, actors.maker, request.id, { report });
   for (const actor of [actors.maker, actors.signatory, actors.viewer]) {
-    assert.throws(() => verifyLiquidation(store, actor, request.id, {}), /permission/, actor.username);
+    assert.throws(() => verifyLiquidation(store, actor, request.id, ok), /permission/, actor.username);
   }
   assert.equal(getRequest(store, actors.releaser, request.id).liquidation.canReview, true);
   assert.equal(getRequest(store, actors.maker, request.id).liquidation.canReview, false);
@@ -111,10 +113,34 @@ test('a payment request is liquidated against its released checks, with refunds 
     datePrepared: '2026-09-22', dateReleased: '2026-09-22', receivedBy: 'Courier', remarks: '',
   });
   addExpense(store, actors.maker, request.id, expense(800, 'Office chairs'));
-  submitLiquidation(store, actors.maker, request.id);
+  submitLiquidation(store, actors.maker, request.id, { report });
   recordRefund(store, actors.releaser, request.id, { amount: 50, dateReceived: '2026-09-25', reference: 'OR 77', document: receipt('or.pdf') });
-  const done = verifyLiquidation(store, actors.admin, request.id, {});
+  const done = verifyLiquidation(store, actors.admin, request.id, ok);
   assert.deepEqual([done.liquidation.released, done.liquidation.spent, done.liquidation.returned, done.liquidation.status], [850, 800, 50, 'liquidated']);
   assert.ok(!done.actions.includes('refund'));
+  store.close();
+});
+
+test('a liquidation is submitted with its report, the Releaser is told, and verifying needs the original receipts', async () => {
+  const { dashboard, listRequests } = await import('../src/search.mjs');
+  const store = newStore();
+  const request = disbursed(store);
+  assert.throws(() => submitLiquidation(store, actors.maker, request.id, { report }), /at least one expense/);
+  addExpense(store, actors.maker, request.id, expense(3500));
+  assert.throws(() => submitLiquidation(store, actors.maker, request.id, {}), /liquidation report/);
+  assert.equal(dashboard(store, actors.releaser).liquidationsToReview.petty_cash, 0);
+
+  const view = submitLiquidation(store, actors.maker, request.id, { report });
+  assert.equal(view.liquidation.report.name, 'liquidation-report.pdf');
+  assert.deepEqual([view.liquidation.approved, view.liquidation.released, view.liquidation.tallies], [3500, 3500, true]);
+  assert.match(view.history.at(-1).detail, /submitted with report liquidation-report\.pdf/);
+  assert.equal(dashboard(store, actors.releaser).liquidationsToReview.petty_cash, 1, 'the Releaser is notified');
+  assert.equal(dashboard(store, actors.maker).liquidationsToReview, null, 'the requester is not');
+  assert.deepEqual(listRequests(store, actors.releaser, { status: 'liquidation-review' }).rows.map(r => r.id), [request.id]);
+
+  assert.throws(() => verifyLiquidation(store, actors.releaser, request.id, {}), /original receipts/);
+  const done = verifyLiquidation(store, actors.releaser, request.id, ok);
+  assert.deepEqual([done.liquidation.status, done.liquidation.originals.by], ['liquidated', actors.releaser.fullName]);
+  assert.equal(dashboard(store, actors.releaser).liquidationsToReview.petty_cash, 0);
   store.close();
 });

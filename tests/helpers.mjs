@@ -11,6 +11,7 @@ export const actors = {
   approver: { id: 'u-approver', username: 'capprover', fullName: 'Carla Approver', email: 'capprover@example.test', role: 'approver' },
   releaser: { id: 'u-releaser', username: 'dreleaser', fullName: 'Dina Releaser', email: 'dreleaser@example.test', role: 'approver' },
   signatory: { id: 'u-signatory', username: 'gsignatory', fullName: 'Gina Signatory', email: 'gsignatory@example.test', role: 'signatory' },
+  encoder: { id: 'u-encoder', username: 'hencoder', fullName: 'Hana Encoder', email: 'hencoder@example.test', role: 'encoder' },
   viewer: { id: 'u-viewer', username: 'eviewer', fullName: 'Elle Viewer', email: 'eviewer@example.test', role: 'viewer' },
 };
 

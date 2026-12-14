@@ -215,6 +215,12 @@ export class Store {
     ];
     for (const [name, type] of paymentColumns) if (!requestColumns.has(name)) this.db.exec(`ALTER TABLE requests ADD COLUMN ${name} ${type}`);
 
+    // The liquidation report attached on submission, and who confirmed the original receipts.
+    const liquidationColumns = new Set(this.db.prepare('PRAGMA table_info(liquidations)').all().map(column => column.name));
+    for (const [name, type] of [['report_id', 'TEXT'], ['originals_received_by', "TEXT NOT NULL DEFAULT ''"], ['originals_received_at', 'TEXT']]) {
+      if (!liquidationColumns.has(name)) this.db.exec(`ALTER TABLE liquidations ADD COLUMN ${name} ${type}`);
+    }
+
     // A check is signed (by one of the authorized signatories) before it is released.
     const releaseColumns = new Set(this.db.prepare('PRAGMA table_info(payment_releases)').all().map(column => column.name));
     for (const [name, type] of [['signed_by', "TEXT NOT NULL DEFAULT ''"], ['date_signed', "TEXT NOT NULL DEFAULT ''"], ['signed_recorded_by', "TEXT NOT NULL DEFAULT ''"], ['signed_recorded_at', 'TEXT']]) {
