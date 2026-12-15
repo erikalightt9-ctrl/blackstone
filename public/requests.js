@@ -428,7 +428,7 @@ export function createRequestsView(ctx) {
     document.querySelectorAll('[data-sign-check]').forEach(button => button.addEventListener('click', () => signLater(request, button.dataset.signCheck)));
     liquidation.bind(request);
     document.querySelectorAll('[data-cancel-check]').forEach(button => button.addEventListener('click', () => cancelOneCheck(request, button.dataset.cancelCheck)));
-    document.querySelectorAll('[data-replace-check]').forEach(button => button.addEventListener('click', () => act(request, 'release', button.dataset.replaceCheck)));
+    document.querySelectorAll('[data-replace-check]').forEach(button => button.addEventListener('click', () => replaceOneCheck(request, button.dataset.replaceCheck)));
   }
 
   // Every check or transfer under the request, and what is left to pay.
@@ -436,6 +436,8 @@ export function createRequestsView(ctx) {
     const s = request.paymentSummary;
     const cur = value => amount(value, request.currency);
     const canRelease = mayHandOver(request);
+    // Replacing a check: the Administrator and the Releasers, while the request is not cancelled.
+    const canReplace = ['admin', 'approver'].includes(auth().user.role) && request.status !== 'cancelled';
     return `<h3 class="section-gap">Checks and payments</h3>
       <dl class="detail-grid">
         <div><dt>Approved amount</dt><dd>${cur(s.approved)}</dd></div>
@@ -456,7 +458,7 @@ export function createRequestsView(ctx) {
             ${check.status === 'prepared' && check.method === 'Check' && request.canSignChecks ? ` <button class="small primary" data-sign-check="${check.id}">Signed</button>` : ''}
             ${['prepared', 'signed'].includes(check.status) && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
             ${check.status !== 'cancelled' && request.canCancelChecks ? ` <button class="small danger" data-cancel-check="${check.id}">Cancel</button>` : ''}
-            ${check.status === 'cancelled' && canRelease && !request.checks.some(c => c.replacesId === check.id) ? ` <button class="small" data-replace-check="${check.id}">Replace</button>` : ''}
+            ${canReplace && !request.checks.some(c => c.replacesId === check.id) && (check.status !== 'cancelled' || !check.replacesId) ? ` <button class="small" data-replace-check="${check.id}">Replace</button>` : ''}
             ${check.cancelled ? `<small>${esc(check.cancelled.reason)} &mdash; ${esc(check.cancelled.by)}, ${esc(stamp(check.cancelled.at))} (was ${esc(check.cancelled.previousStatus)})</small>` : ''}
             ${check.replacesId ? `<small>Replaces payment ${esc(request.checks.find(c => c.id === check.replacesId)?.number ?? '')}</small>` : ''}
             ${request.checks.find(c => c.replacesId === check.id) ? `<small>Replaced by payment ${esc(request.checks.find(c => c.replacesId === check.id).number)}</small>` : ''}</td>
@@ -481,6 +483,38 @@ export function createRequestsView(ctx) {
       try {
         const updated = await api(`/checks/${checkId}/cancel`, { reason: document.querySelector('#reason').value, details: document.querySelector('#details').value.trim() });
         toast(`Payment ${check.number} cancelled. ${updated.number}: ${updated.statusLabel}.`);
+        await refresh({ silent: true });
+        await render(host, kind);
+        detail(request.id);
+      } catch (error) { fail(error); }
+    });
+  }
+
+  // Replaces a check with a new one, with the reason. The old one is cancelled and kept, the
+  // new one is prepared and then signed and released as usual.
+  function replaceOneCheck(request, checkId) {
+    const check = request.checks.find(c => c.id === checkId);
+    const isCheck = check.method === 'Check';
+    openDialog(`Replace payment ${check.number}`, `<div class="notice">${esc(check.method)} ${esc(check.bank || '')} ${check.checkNumber ? `no. ${esc(check.checkNumber)}` : ''} for ${esc(amount(check.amount, request.currency))}${check.status === 'released' ? ', already released' : ''}.
+      It will be marked cancelled with the reason below, and the new ${isCheck ? 'check' : 'payment'} takes its place. Both appear on the record and on the printed form.</div>
+      <div class="form-grid"><label class="field full">Reason for replacement<select id="rc-reason">${boot().checkReplaceReasons.map(reason => `<option>${esc(reason)}</option>`).join('')}</select></label>
+      <label class="field full">Details<textarea id="rc-details" placeholder="What happened to the check"></textarea></label>
+      <label class="field">Bank<input id="rc-bank" value="${esc(check.bank || '')}"></label>
+      ${isCheck ? `<label class="field">New check number<input id="rc-number"></label>
+      <label class="field">Check date<input id="rc-date" type="date" value="${today()}"></label>` : ''}
+      <label class="field">Amount (${esc(request.currency)})<input id="rc-amount" type="number" min="0.01" step="0.01" value="${esc(check.amount)}"></label>
+      <label class="field">Date prepared<input id="rc-prepared" type="date" value="${today()}"></label>
+      <label class="field full">Remarks<textarea id="rc-remarks"></textarea></label></div>`,
+    '<button id="back">Back</button><button class="primary" id="confirm">Replace</button>', { required: isCheck ? ['rc-details', 'rc-number', 'rc-date'] : ['rc-details'] });
+    document.querySelector('#back').addEventListener('click', () => detail(request.id));
+    document.querySelector('#confirm').addEventListener('click', async () => {
+      const value = id => document.querySelector(id)?.value.trim() ?? '';
+      const body = { reason: value('#rc-reason'), details: value('#rc-details'), bank: value('#rc-bank'), checkNumber: value('#rc-number'), checkDate: value('#rc-date'),
+        amount: Number(value('#rc-amount')), datePrepared: value('#rc-prepared'), remarks: value('#rc-remarks') };
+      try {
+        const updated = await api(`/checks/${checkId}/replace`, body);
+        const added = updated.checks[updated.checks.length - 1];
+        toast(`Payment ${check.number} replaced by payment ${added.number}${added.checkNumber ? ` (check no. ${added.checkNumber})` : ''}. ${updated.number}: ${updated.statusLabel}.`);
         await refresh({ silent: true });
         await render(host, kind);
         detail(request.id);

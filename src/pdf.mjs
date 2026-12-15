@@ -249,28 +249,55 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
         const width = (columns[index + 1]?.[1] ?? 480) - x - 6;
         page.text(MARGIN + x, y, wrap(value, 8.5, width, true)[0], { size: 8.5 });
       });
-      page.text(right, y, peso(check.amount), { size: 8.5, bold: true, align: 'right' });
+      const cancelled = check.status === 'cancelled';
+      page.text(right, y, cancelled ? `CANCELLED  ${peso(check.amount)}` : peso(check.amount), { size: 8.5, bold: true, align: 'right', color: cancelled ? grey : undefined });
       y -= 13;
+      // A replaced check stays on the form, with why it was replaced and what replaced it.
+      const replacedBy = request.checks.find(other => other.replacesId === check.id);
+      const replaces = check.replacesId ? request.checks.find(other => other.id === check.replacesId) : null;
+      const notes = [];
+      if (cancelled) notes.push(`${replacedBy ? `Replaced by payment ${replacedBy.number}${replacedBy.checkNumber ? ` (check no. ${replacedBy.checkNumber})` : ''}` : 'Cancelled'}. Reason: ${String(check.cancelled?.reason || '').replace(/^Replaced - /, '')}`);
+      if (replaces) notes.push(`Replacement for payment ${replaces.number}${replaces.checkNumber ? ` (check no. ${replaces.checkNumber})` : ''}`);
+      for (const note of notes) {
+        for (const line of wrap(note, 7.5, right - MARGIN - 18, false)) {
+          room(12);
+          page.text(MARGIN + 18, y, line, { size: 7.5, color: cancelled ? BRAND : grey });
+          y -= 10;
+        }
+        y -= 2;
+      }
     }
     y -= 6;
   }
 
+  // Who took the money: the payee's receiver of each released check, or the person the petty
+  // cash was handed to. Blank until it is released, so the line is signed by hand.
+  function receivedBy(request) {
+    const names = (request.checks || []).filter(check => check.status === 'released').map(check => check.receivedBy).filter(Boolean);
+    if (!names.length && request.payment?.receivedBy) names.push(request.payment.receivedBy);
+    const cash = (request.ledger || []).find(entry => entry.type === 'disbursement')?.description || '';
+    const marker = ' - received by ';
+    if (!names.length && cash.includes(marker)) names.push(cash.slice(cash.lastIndexOf(marker) + marker.length));
+    return [...new Set(names)].join(', ');
+  }
+
   // Signature blocks. The final approver's name is printed from the selected approver.
   room(140);
-  // Request -> Approval -> Release, read left to right, each signed by hand.
+  // Request -> Approval -> Release -> Receipt, read left to right, each signed by hand.
   const releasedBy = request.payment?.releasedBy || (request.ledger || []).find(entry => entry.type === 'disbursement')?.actor || '';
   const blocks = [
     ['Requested By', request.requestedBy],
     ['Approved By', request.finalApprover],
     [request.kind === 'petty_cash' ? 'Disbursed By' : 'Released By', releasedBy],
+    ['Received By', receivedBy(request)],
   ];
-  const blockWidth = (right - MARGIN) / 3;
+  const blockWidth = (right - MARGIN) / blocks.length;
   const baseline = y - 56; // Clear space above each rule so the document can be signed by hand.
   page.text(MARGIN, y - 4, 'AUTHORIZATION', { size: 8, bold: true, color: { r: 0.42, g: 0.42, b: 0.42 } });
   blocks.forEach(([label, name], index) => {
     const x = MARGIN + index * blockWidth;
     page.line(x + 6, baseline, x + blockWidth - 18, baseline, { r: 0.35, g: 0.35, b: 0.35 }, 0.8);
-    page.text(x + 6, baseline - 13, name.toUpperCase() || '—', { size: 9, bold: true });
+    page.text(x + 6, baseline - 13, wrap(name.toUpperCase() || '—', 9, blockWidth - 24, true)[0], { size: 9, bold: true });
     page.text(x + 6, baseline - 25, label, { size: 7.5, color: { r: 0.45, g: 0.45, b: 0.45 } });
     page.text(x + 6, baseline - 36, 'Signature over printed name', { size: 6.5, color: { r: 0.62, g: 0.62, b: 0.62 } });
   });

@@ -55,10 +55,11 @@ Register-ScheduledTask -TaskName 'FinancialMonitoring' -Principal $principal -Se
     -Description 'Financial Monitoring - Black Stone Mineral Resources Inc' | Out-Null
 Write-Host 'Registered: FinancialMonitoring (starts with the computer)'
 
-# The Cloudflare tunnel: the public address reaches the service only through it.
+# The Cloudflare tunnel: the public address reaches the service only through it. It runs
+# inside run-tunnel.cmd, which starts it again whenever it gives up on a network outage.
 if ($cloudflared -and (Test-Path $TunnelConfig)) {
     Register-ScheduledTask -TaskName 'FinancialMonitoringTunnel' -Principal $principal -Settings $restart -Trigger $atStartup `
-        -Action (New-ScheduledTaskAction -Execute $cloudflared -Argument "--config `"$TunnelConfig`" --logfile `"$logs\tunnel.log`" tunnel run" -WorkingDirectory $root) `
+        -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/s /c `"`"$root\deploy\run-tunnel.cmd`" `"$cloudflared`" `"$TunnelConfig`" `"$logs\tunnel.log`"`"" -WorkingDirectory $root) `
         -Description 'Cloudflare tunnel for Financial Monitoring' | Out-Null
     Write-Host "Registered: FinancialMonitoringTunnel (starts with the computer, $TunnelConfig)"
 } else {

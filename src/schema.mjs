@@ -109,6 +109,27 @@ export const cancelCheckSchema = z.object({
   details: text(2000).refine(v => v.length >= 5, 'Describe what happened in at least five characters'),
 }).strict();
 
+// Why a check is replaced by a new one. The old check is cancelled with this reason and the
+// new one takes its place, so both stay on the record and on the printed form.
+export const CHECK_REPLACE_REASONS = [
+  'The check was damaged or spoiled',
+  'The check has wrong details (amount, date, payee or spelling)',
+  'The check was lost',
+  'The bank rejected the check',
+  'The check is stale (past its validity)',
+  'Other',
+];
+export const replaceCheckSchema = z.object({
+  reason: z.enum(CHECK_REPLACE_REASONS),
+  details: text(2000).refine(v => v.length >= 5, 'Describe the reason in at least five characters'),
+  bank: optionalText(160),
+  checkNumber: optionalText(60),
+  checkDate: optionalDate,
+  amount: positivePeso,
+  datePrepared: isoDate,
+  remarks: optionalText(2000),
+}).strict();
+
 // Money that actually came back on a Payment Request, with its proof. Cancelling a request or
 // a check never counts as money recovered; only this does.
 export const refundSchema = z.object({

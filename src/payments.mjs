@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { releaseSchema, releaseCheckSchema, cancelCheckSchema, refundSchema, signCheckSchema, stageOf } from './schema.mjs';
+import { releaseSchema, releaseCheckSchema, cancelCheckSchema, replaceCheckSchema, refundSchema, signCheckSchema, stageOf } from './schema.mjs';
 import { saveAttachment } from './documents.mjs';
 import { assertNotLiquidated } from './liquidation.mjs';
 import { AppError, permit, found } from './errors.mjs';
@@ -229,6 +229,34 @@ export function cancelCheck(store, actor, checkId, input) {
     logCheck(store, actor, 'cancel-check', cancelled, status,
       `Payment ${check.position} cancelled (was ${check.status}) - ${describe(check)} for ${amountText(check.amount_cents)}. ${value.reason}: ${value.details}`);
     return getRequest(store, actor, check.request_id);
+  });
+}
+
+// Replaces one check with a new one in a single step: the old check is cancelled with the
+// reason, and the new one is recorded as prepared, linked to it, to be signed and released as
+// usual. The Administrator and the Releasers may, as they prepare the checks. A cancelled
+// check that was never replaced can be replaced the same way.
+export function replaceCheck(store, actor, checkId, input) {
+  permit(actor, RELEASER_ROLES);
+  const value = replaceCheckSchema.parse(input);
+  return store.transaction(() => {
+    const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
+    if (store.get('SELECT 1 AS n FROM payment_releases WHERE replaces_id = ?', checkId)) throw new AppError(`Payment ${check.position} has already been replaced.`, 409);
+    const row = paymentRequestRow(store, check.request_id);
+    const reason = `Replaced - ${value.reason}: ${value.details}`;
+    if (check.status !== 'cancelled') {
+      const at = new Date().toISOString();
+      store.run("UPDATE payment_releases SET status = 'cancelled', previous_status = ?, cancelled_by = ?, cancelled_at = ?, cancel_reason = ? WHERE id = ?",
+        check.status, actor.fullName, at, reason, checkId);
+      const status = settle(store, row, at);
+      logCheck(store, actor, 'cancel-check', store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), status,
+        `Payment ${check.position} cancelled to be replaced (was ${check.status}) - ${describe(check)} for ${amountText(check.amount_cents)}. ${value.reason}: ${value.details}`);
+    }
+    return releasePayment(store, actor, check.request_id, {
+      method: check.method, bank: value.bank, checkNumber: value.checkNumber, checkDate: value.checkDate, amount: value.amount,
+      payee: check.payee, datePrepared: value.datePrepared, stage: 'prepared', replacesId: checkId,
+      remarks: (value.remarks || `Replacement for payment ${check.position} - ${value.reason}`).slice(0, 2000),
+    });
   });
 }
 

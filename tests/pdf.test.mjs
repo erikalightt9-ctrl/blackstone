@@ -61,6 +61,8 @@ test('a released request prints the check details and the releaser, never the sy
   assert.match(text, /AUTHORIZATION/);
   assert.match(text, /\(DINA RELEASER\) Tj/, 'the person who released it signs the Released By line');
   assert.match(text, /\(Released By\) Tj/);
+  assert.match(text, /\(Received By\) Tj/);
+  assert.match(text, /\(METRO COURIER\) Tj/, 'the person who received the payment signs the Received By line');
   assert.doesNotMatch(text, /Carla Approver/i, 'the system approver is never printed on the form');
   store.close();
 });
