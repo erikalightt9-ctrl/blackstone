@@ -158,7 +158,9 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
   const facts = [
     ['Requested By', request.requestedBy],
     ['Payee', request.payee || request.requestedBy],
-    ['Status', request.statusLabel],
+    // Who verified (approved) it in the system - the Approver, such as Angela Din - in place
+    // of the bare status.
+    ['Verified By', verifiedBy(request)],
     // The maker is printed only when someone else filed it for the requester; otherwise the
     // name is already under Requested By and on its signature line.
     ...(String(request.maker.name).trim().toUpperCase() === String(request.requestedBy).trim().toUpperCase() ? [] : [['Prepared By (Maker)', request.maker.name]]),
@@ -270,6 +272,12 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
       }
     }
     y -= 6;
+  }
+
+  // The Approver who verified the request in the system; a rejection or no decision yet says so.
+  function verifiedBy(request) {
+    if (!request.approver) return 'Not yet verified';
+    return request.status === 'rejected' ? `Rejected by ${request.approver.name}` : request.approver.name;
   }
 
   // Who took the money: the payee's receiver of each released check, or the person the petty

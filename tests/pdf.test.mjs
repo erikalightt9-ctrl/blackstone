@@ -63,7 +63,9 @@ test('a released request prints the check details and the releaser, never the sy
   assert.match(text, /\(Released By\) Tj/);
   assert.match(text, /\(Received By\) Tj/);
   assert.match(text, /\(METRO COURIER\) Tj/, 'the person who received the payment signs the Received By line');
-  assert.doesNotMatch(text, /Carla Approver/i, 'the system approver is never printed on the form');
+  assert.doesNotMatch(text, /Carla Approver/i, 'a Releaser who did not hand it over is not printed');
+  assert.match(text, /\(Verified By\) Tj/);
+  assert.match(text, /\(Gina Signatory\) Tj/, 'the Approver who verified it in the system');
   store.close();
 });
 
@@ -148,5 +150,13 @@ test('the requester has no signature line: the name is at the top of the form', 
   const text = read(requestPdf(draftPayment(store), store.config()));
   assert.equal(text.match(/\(Requested By\) Tj/g).length, 1, 'only the field at the top');
   assert.match(text, /\(Approved By\) Tj/);
+  store.close();
+});
+
+test('a request not yet decided prints Not yet verified in place of a status', () => {
+  const store = newStore();
+  const text = read(requestPdf(draftPayment(store), store.config()));
+  assert.match(text, /\(Not yet verified\) Tj/);
+  assert.doesNotMatch(text, /\(Status\) Tj/);
   store.close();
 });
