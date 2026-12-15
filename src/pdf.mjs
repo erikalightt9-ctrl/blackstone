@@ -159,7 +159,9 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
     ['Requested By', request.requestedBy],
     ['Payee', request.payee || request.requestedBy],
     ['Status', request.statusLabel],
-    ['Prepared By (Maker)', request.maker.name],
+    // The maker is printed only when someone else filed it for the requester; otherwise the
+    // name is already under Requested By and on its signature line.
+    ...(String(request.maker.name).trim().toUpperCase() === String(request.requestedBy).trim().toUpperCase() ? [] : [['Prepared By (Maker)', request.maker.name]]),
     ...(request.kind === 'payment' ? [
       ['Currency', request.currency || 'PHP'], ['Payment Method', request.paymentMethod || '-'],
       ['Due Date', request.dueDate || '-'], ['Requested Payment Date', request.paymentDate || '-'],

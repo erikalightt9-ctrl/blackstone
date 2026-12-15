@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { releaseSchema, releaseCheckSchema, cancelCheckSchema, replaceCheckSchema, refundSchema, signCheckSchema, stageOf } from './schema.mjs';
+import { releaseSchema, releaseCheckSchema, cancelCheckSchema, replaceCheckSchema, editCheckSchema, refundSchema, signCheckSchema, stageOf } from './schema.mjs';
 import { saveAttachment } from './documents.mjs';
 import { assertNotLiquidated } from './liquidation.mjs';
 import { AppError, permit, found } from './errors.mjs';
@@ -40,17 +40,25 @@ function settle(store, row, at) {
 const preparedOnBill = (store, payableId) => store.get(`SELECT COALESCE(SUM(pr.amount_cents), 0) AS n FROM payment_releases pr
   JOIN requests r ON r.id = pr.request_id WHERE r.payable_id = ? AND pr.status IN ('prepared', 'signed')`, payableId).n;
 
-function guardAmount(store, row, amountCents) {
+function guardAmount(store, row, amountCents, freedCents = 0) {
   const { committedCents } = paymentFigures(store, row.id);
-  const remaining = row.total_cents - committedCents;
+  const remaining = row.total_cents - committedCents + freedCents;
   if (amountCents > remaining) {
     throw new AppError(`The payment of ${amountText(amountCents)} is more than the ${amountText(Math.max(remaining, 0))} remaining on this request (approved total ${amountText(row.total_cents)}). Cancel the request and file a corrected one if more is owed.`);
   }
   if (row.payable_id) {
     const { number, balanceCents } = payableBalanceCents(store, row.payable_id);
-    const open = balanceCents - preparedOnBill(store, row.payable_id);
+    const open = balanceCents - preparedOnBill(store, row.payable_id) + freedCents;
     if (amountCents > open) throw new AppError(`The payment of ${amountText(amountCents)} is more than the ${amountText(Math.max(open, 0))} still owed on bill ${number}.`, 409);
   }
+}
+
+// The same check cannot be written twice: one bank's check number belongs to one live check.
+function guardCheckNumber(store, method, bank, checkNumber, exceptId = '') {
+  if (method !== 'Check' || !checkNumber) return;
+  const clash = store.get(`SELECT pr.position, r.number FROM payment_releases pr JOIN requests r ON r.id = pr.request_id
+    WHERE pr.method = 'Check' AND pr.status != 'cancelled' AND pr.check_number = ? AND pr.bank = ? COLLATE NOCASE AND pr.id != ?`, checkNumber, bank || '', exceptId);
+  if (clash) throw new AppError(`Check no. ${checkNumber}${bank ? ` (${bank})` : ''} is already recorded as payment ${clash.position} on ${clash.number}. Check the number.`, 409);
 }
 
 // Money sent to a bank account goes only to the account the request names, once a releaser
@@ -76,6 +84,7 @@ export function releasePayment(store, actor, requestId, input) {
     const amountCents = toCentavos(value.amount);
     const replaced = value.replacesId ? replaceable(store, requestId, value.replacesId) : null;
     guardAmount(store, row, amountCents);
+    guardCheckNumber(store, value.method, value.bank, value.checkNumber);
     const stage = stageOf(value);
     const releaseNow = stage === 'released';
     const signed = value.method === 'Check' && stage !== 'prepared';
@@ -228,6 +237,35 @@ export function cancelCheck(store, actor, checkId, input) {
     const cancelled = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
     logCheck(store, actor, 'cancel-check', cancelled, status,
       `Payment ${check.position} cancelled (was ${check.status}) - ${describe(check)} for ${amountText(check.amount_cents)}. ${value.reason}: ${value.details}`);
+    return getRequest(store, actor, check.request_id);
+  });
+}
+
+// Corrects a check that has not been handed over: a wrong number, date, bank or amount typed
+// in. A signed check keeps its signature. What it said before is kept in the history; a
+// released check is not edited - it is replaced, with a reason.
+export function editCheck(store, actor, checkId, input) {
+  permit(actor, RELEASER_ROLES);
+  const value = editCheckSchema.parse(input);
+  return store.transaction(() => {
+    const check = found(store.get('SELECT * FROM payment_releases WHERE id = ?', checkId), 'Check');
+    if (!['prepared', 'signed'].includes(check.status)) throw new AppError(`Payment ${check.position} is ${check.status} and can no longer be edited. Use Replace instead.`, 409);
+    if (check.method === 'Check' && (!value.checkNumber || !value.checkDate)) throw new AppError('A check payment needs a check number and check date.');
+    const row = paymentRequestRow(store, check.request_id);
+    const amountCents = toCentavos(value.amount);
+    guardAmount(store, row, amountCents, check.amount_cents);
+    guardCheckNumber(store, check.method, value.bank, value.checkNumber, checkId);
+    const before = shapeCheck(check);
+    store.run('UPDATE payment_releases SET bank = ?, check_number = ?, check_date = ?, amount_cents = ?, date_prepared = ?, remarks = ? WHERE id = ?',
+      value.bank, value.checkNumber, value.checkDate, amountCents, value.datePrepared, value.remarks, checkId);
+    const after = store.get('SELECT * FROM payment_releases WHERE id = ?', checkId);
+    const fields = [['Bank', 'bank'], ['Check no.', 'checkNumber'], ['Check date', 'checkDate'], ['Amount', 'amount'], ['Date prepared', 'datePrepared'], ['Remarks', 'remarks']];
+    const shaped = shapeCheck(after);
+    const changes = fields.filter(([, key]) => String(before[key] ?? '') !== String(shaped[key] ?? '')).map(([label, key]) => `${label}: ${before[key] || '-'} to ${shaped[key] || '-'}`);
+    if (!changes.length) return getRequest(store, actor, check.request_id);
+    const detail = `Payment ${check.position} corrected - ${changes.join('; ')}`;
+    store.log(actor, 'edit-check', 'check', checkId, { status: after.status, detail, before, after: shaped });
+    store.log(actor, 'edit-check', 'request', check.request_id, { status: row.status, detail, before, after: shaped });
     return getRequest(store, actor, check.request_id);
   });
 }

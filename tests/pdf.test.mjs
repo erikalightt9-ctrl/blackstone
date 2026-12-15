@@ -133,3 +133,12 @@ test('wrapping breaks long words and never loops forever', () => {
   assert.ok(broken.every(line => line.length > 0));
   assert.deepEqual(wrap('', 9, 100), ['']);
 });
+
+test('the maker is printed only when it is not the requester', () => {
+  const store = newStore();
+  const own = draftPayment(store);
+  assert.doesNotMatch(read(requestPdf(own, store.config())), /Prepared By \\\(Maker\\\)/, 'the name is already under Requested By');
+  const onBehalf = { ...own, requestedBy: 'Kevin Roy Pineda' };
+  assert.match(read(requestPdf(onBehalf, store.config())), /Prepared By \\\(Maker\\\)/);
+  store.close();
+});

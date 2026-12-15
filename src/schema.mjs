@@ -109,6 +109,16 @@ export const cancelCheckSchema = z.object({
   details: text(2000).refine(v => v.length >= 5, 'Describe what happened in at least five characters'),
 }).strict();
 
+// Correcting a check that has not been handed over yet: a wrong number, date, bank or amount.
+export const editCheckSchema = z.object({
+  bank: optionalText(160),
+  checkNumber: optionalText(60),
+  checkDate: optionalDate,
+  amount: positivePeso,
+  datePrepared: isoDate,
+  remarks: optionalText(2000),
+}).strict();
+
 // Why a check is replaced by a new one. The old check is cancelled with this reason and the
 // new one takes its place, so both stay on the record and on the printed form.
 export const CHECK_REPLACE_REASONS = [

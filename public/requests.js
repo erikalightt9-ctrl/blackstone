@@ -428,6 +428,7 @@ export function createRequestsView(ctx) {
     document.querySelectorAll('[data-sign-check]').forEach(button => button.addEventListener('click', () => signLater(request, button.dataset.signCheck)));
     liquidation.bind(request);
     document.querySelectorAll('[data-cancel-check]').forEach(button => button.addEventListener('click', () => cancelOneCheck(request, button.dataset.cancelCheck)));
+    document.querySelectorAll('[data-edit-check]').forEach(button => button.addEventListener('click', () => editOneCheck(request, button.dataset.editCheck)));
     document.querySelectorAll('[data-replace-check]').forEach(button => button.addEventListener('click', () => replaceOneCheck(request, button.dataset.replaceCheck)));
   }
 
@@ -458,6 +459,7 @@ export function createRequestsView(ctx) {
             ${check.status === 'prepared' && check.method === 'Check' && request.canSignChecks ? ` <button class="small primary" data-sign-check="${check.id}">Signed</button>` : ''}
             ${['prepared', 'signed'].includes(check.status) && canRelease ? ` <button class="small important" data-release-check="${check.id}">Release</button>` : ''}
             ${check.status !== 'cancelled' && request.canCancelChecks ? ` <button class="small danger" data-cancel-check="${check.id}">Cancel</button>` : ''}
+            ${canReplace && ['prepared', 'signed'].includes(check.status) ? ` <button class="small" data-edit-check="${check.id}">Edit</button>` : ''}
             ${canReplace && !request.checks.some(c => c.replacesId === check.id) && (check.status !== 'cancelled' || !check.replacesId) ? ` <button class="small" data-replace-check="${check.id}">Replace</button>` : ''}
             ${check.cancelled ? `<small>${esc(check.cancelled.reason)} &mdash; ${esc(check.cancelled.by)}, ${esc(stamp(check.cancelled.at))} (was ${esc(check.cancelled.previousStatus)})</small>` : ''}
             ${check.replacesId ? `<small>Replaces payment ${esc(request.checks.find(c => c.id === check.replacesId)?.number ?? '')}</small>` : ''}
@@ -483,6 +485,32 @@ export function createRequestsView(ctx) {
       try {
         const updated = await api(`/checks/${checkId}/cancel`, { reason: document.querySelector('#reason').value, details: document.querySelector('#details').value.trim() });
         toast(`Payment ${check.number} cancelled. ${updated.number}: ${updated.statusLabel}.`);
+        await refresh({ silent: true });
+        await render(host, kind);
+        detail(request.id);
+      } catch (error) { fail(error); }
+    });
+  }
+
+  // Corrects a check not yet handed over. A released one is replaced instead.
+  function editOneCheck(request, checkId) {
+    const check = request.checks.find(c => c.id === checkId);
+    const isCheck = check.method === 'Check';
+    openDialog(`Edit payment ${check.number}`, `<div class="notice">Correct what was entered wrongly. The change and what it said before are kept in the request's history.${check.status === 'signed' ? ' The signature stays recorded.' : ''}</div>
+      <div class="form-grid"><label class="field">Bank<input id="ec-bank" value="${esc(check.bank || '')}"></label>
+      ${isCheck ? `<label class="field">Check number<input id="ec-number" value="${esc(check.checkNumber || '')}"></label>
+      <label class="field">Check date<input id="ec-date" type="date" value="${esc(check.checkDate || '')}"></label>` : ''}
+      <label class="field">Amount (${esc(request.currency)})<input id="ec-amount" type="number" min="0.01" step="0.01" value="${esc(check.amount)}"></label>
+      <label class="field">Date prepared<input id="ec-prepared" type="date" value="${esc(check.datePrepared || today())}"></label>
+      <label class="field full">Remarks<textarea id="ec-remarks">${esc(check.remarks || '')}</textarea></label></div>`,
+    '<button id="back">Back</button><button class="primary" id="confirm">Save changes</button>', { required: isCheck ? ['ec-number', 'ec-date', 'ec-amount'] : ['ec-amount'] });
+    document.querySelector('#back').addEventListener('click', () => detail(request.id));
+    document.querySelector('#confirm').addEventListener('click', async () => {
+      const value = id => document.querySelector(id)?.value.trim() ?? '';
+      const body = { bank: value('#ec-bank'), checkNumber: value('#ec-number'), checkDate: value('#ec-date'), amount: Number(value('#ec-amount')), datePrepared: value('#ec-prepared'), remarks: value('#ec-remarks') };
+      try {
+        await api(`/checks/${checkId}/edit`, body);
+        toast(`Payment ${check.number} updated.`);
         await refresh({ silent: true });
         await render(host, kind);
         detail(request.id);

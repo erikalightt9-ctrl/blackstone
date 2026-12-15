@@ -13,7 +13,7 @@ import { DEFAULT_CONFIG, ROLES, ROLE_LABELS, PAYMENT_METHODS, ACCOUNTING_COPY_RO
 import { addUser, login, session, logout, changePassword, setDisabled, listUsers, checkLimit, updateUser, requestPasswordReset, sendPasswordReset, redeemPasswordReset, mailConfigured, SESSION_COOKIE } from './auth.mjs';
 import { listCategories, createCategory, updateCategory } from './categories.mjs';
 import { createRequest, updateRequest, submitRequest, decideRequest, cancelRequest, getRequest, addComment, verifyBankDetails, requestCurrencies } from './requests.mjs';
-import { releasePayment, releaseCheck, cancelCheck, replaceCheck, recordRefund, signCheck } from './payments.mjs';
+import { releasePayment, releaseCheck, cancelCheck, replaceCheck, editCheck, recordRefund, signCheck } from './payments.mjs';
 import { addExpense, removeExpense, submitLiquidation, verifyLiquidation, returnLiquidation } from './liquidation.mjs';
 import { setOpeningBalance, disburse, recordReturn, recordAdjustment, ledger, periodSummary, createReplenishment, addReplenishment, decideReplenishment, fundReplenishment, listReplenishments, getReplenishment } from './pettycash.mjs';
 import { listRequests, dashboard } from './search.mjs';
@@ -288,8 +288,8 @@ export function createApp({ store, origin, setupToken, logo = null, extraOrigins
         if (req.method === 'POST' && REQUEST_ACTIONS[segment]) { send(200, REQUEST_ACTIONS[segment](store, actor, id, await readBody(req, ['refund', 'expense', 'submit-liquidation'].includes(segment) ? 9_800_000 : undefined))); return; }
       }
       // One check or transfer under a Payment Request.
-      const checkRoute = pathname.match(/^\/api\/checks\/([0-9a-f-]{36})\/(release|cancel|sign|replace)$/);
-      if (checkRoute && req.method === 'POST') { send(200, ({ cancel: cancelCheck, sign: signCheck, release: releaseCheck, replace: replaceCheck })[checkRoute[2]](store, actor, checkRoute[1], await readBody(req))); return; }
+      const checkRoute = pathname.match(/^\/api\/checks\/([0-9a-f-]{36})\/(release|cancel|sign|replace|edit)$/);
+      if (checkRoute && req.method === 'POST') { send(200, ({ cancel: cancelCheck, sign: signCheck, release: releaseCheck, replace: replaceCheck, edit: editCheck })[checkRoute[2]](store, actor, checkRoute[1], await readBody(req))); return; }
       const documentRoute = pathname.match(/^\/api\/documents\/([0-9a-f-]{36})\/content$/);
       if (documentRoute && req.method === 'GET') {
         const document = getDocument(store, actor, documentRoute[1]);
