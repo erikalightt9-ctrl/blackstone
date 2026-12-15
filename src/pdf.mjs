@@ -285,10 +285,10 @@ export function requestPdf(request, config, { accounting = false, logo = null } 
 
   // Signature blocks. The final approver's name is printed from the selected approver.
   room(140);
-  // Request -> Approval -> Release -> Receipt, read left to right, each signed by hand.
+  // Approval -> Release -> Receipt, read left to right, each signed by hand. The requester is
+  // named at the top of the form and does not sign here.
   const releasedBy = request.payment?.releasedBy || (request.ledger || []).find(entry => entry.type === 'disbursement')?.actor || '';
   const blocks = [
-    ['Requested By', request.requestedBy],
     ['Approved By', request.finalApprover],
     [request.kind === 'petty_cash' ? 'Disbursed By' : 'Released By', releasedBy],
     ['Received By', receivedBy(request)],

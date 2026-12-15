@@ -142,3 +142,11 @@ test('the maker is printed only when it is not the requester', () => {
   assert.match(read(requestPdf(onBehalf, store.config())), /Prepared By \\\(Maker\\\)/);
   store.close();
 });
+
+test('the requester has no signature line: the name is at the top of the form', () => {
+  const store = newStore();
+  const text = read(requestPdf(draftPayment(store), store.config()));
+  assert.equal(text.match(/\(Requested By\) Tj/g).length, 1, 'only the field at the top');
+  assert.match(text, /\(Approved By\) Tj/);
+  store.close();
+});
